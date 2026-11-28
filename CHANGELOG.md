@@ -67,6 +67,7 @@ All notable changes to **nginwho** are listed here.
 - When the nginx log was rotated, the lines written to it since the last read were never saved, up to `--interval` seconds of visits on every rotation. The old log is now read to its end before moving to the new one.
 - Any other log line missing a field the database needs, like the two above, is saved as a non-default log, so it can't break the insert of the logs read with it.
 - With `--serve`, a file the server may not read closed the connection with no answer and no log line. It gets a 403 now, like nginx.
+- The trap's endless `.git` answer named a new random branch on each line. Tools like git-dumper asked for every branch they saw, each of those got more names, and one bot made 4.5 million requests in a night that filled the database. The answer now repeats a few branch names, so the tool runs out of new ones.
 
 ## [2.4.1]
 
