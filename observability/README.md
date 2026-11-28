@@ -54,11 +54,12 @@ The dashboard in `dashboard.json` shows:
 - **nginx**: requests nginx answered, including the ones it handed to the trap, connections by
   state, connections accepted and handled, and whether nginx was up
 - **Who and what**: top IPs, pages, user agents, missing pages, referrers and IPs that get
-  errors
+  errors, and top folders, which still show a bot that asks for millions of made up paths
 - **Where from**: a world map, top countries, top networks and how much traffic comes from
   data centers
 - **Trap**: how much bot time the trap wasted, hits by trap and by what we did to the bot, top
-  trapped IPs, paths with what the bot was after, countries and networks, and the latest hits
+  trapped IPs, paths with what the bot was after, countries and networks, the latest hits, and
+  the IPs that went past the 1000 hits a day nginwho saves for one IP
 - **Server**: how much programs wait for the CPU, memory, disk and interrupts, now and over
   time, and how the database grows
 - **Logs**: the access log, live

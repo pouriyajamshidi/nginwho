@@ -416,7 +416,8 @@
         "graphMode": "none",
         "colorMode": "none"
       },
-      "id": 8
+      "id": 8,
+      "description": "Saved trap hits. Past 1000 from one IP in a day, its hits are still trapped but not saved or counted here, see \"IPs past 1000 trap hits a day\""
     },
     {
       "type": "stat",
@@ -1234,6 +1235,154 @@
       }
     },
     {
+      "type": "table",
+      "title": "Top folders",
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "topk(20, sum by (folder) (count_over_time({job=~\"$job\"} | pattern `<ip> - <_> [<_>] \"<method> <path> <_>\" <status> <bytes> \"<referrer>\" \"<agent>\"` | label_format folder=`{{ or (regexReplaceAll \"^(/[^/?]*/)?.*\" .path \"${1}\") \"/\" }}` [$__range])))",
+          "queryType": "instant",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 0,
+        "y": 59
+      },
+      "transformations": [
+        {
+          "id": "labelsToFields"
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value": "hits",
+              "Value #A": "hits"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "hits",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "id": 46,
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "hits"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          }
+        ]
+      },
+      "description": "Paths grouped by their first folder, so a bot asking for millions of made up paths shows up here as one line. Top paths can't show it: Grafana Cloud's free tier stops a query at 500 different paths"
+    },
+    {
+      "type": "table",
+      "title": "Top 404 folders",
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "topk(20, sum by (folder) (count_over_time({job=~\"$job\"} | pattern `<ip> - <_> [<_>] \"<method> <path> <_>\" <status> <bytes> \"<referrer>\" \"<agent>\"` | status = \"404\" | label_format folder=`{{ or (regexReplaceAll \"^(/[^/?]*/)?.*\" .path \"${1}\") \"/\" }}` [$__range])))",
+          "queryType": "instant",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 12,
+        "y": 59
+      },
+      "transformations": [
+        {
+          "id": "labelsToFields"
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value": "hits",
+              "Value #A": "hits"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "hits",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "id": 47,
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "hits"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          }
+        ]
+      },
+      "description": "Paths grouped by their first folder, so a bot asking for millions of made up paths shows up here as one line. Top paths can't show it: Grafana Cloud's free tier stops a query at 500 different paths"
+    },
+    {
       "type": "row",
       "title": "Where from",
       "collapsed": false,
@@ -1241,7 +1390,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 59
+        "y": 69
       },
       "id": 26
     },
@@ -1270,7 +1419,7 @@
         "h": 12,
         "w": 16,
         "x": 0,
-        "y": 60
+        "y": 70
       },
       "transformations": [
         {
@@ -1363,7 +1512,7 @@
         "h": 12,
         "w": 8,
         "x": 16,
-        "y": 60
+        "y": 70
       },
       "transformations": [
         {
@@ -1437,7 +1586,7 @@
         "h": 10,
         "w": 12,
         "x": 0,
-        "y": 72
+        "y": 82
       },
       "transformations": [
         {
@@ -1509,7 +1658,7 @@
         "h": 10,
         "w": 12,
         "x": 12,
-        "y": 72
+        "y": 82
       },
       "id": 30,
       "interval": "1m"
@@ -1522,7 +1671,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 82
+        "y": 92
       },
       "id": 31
     },
@@ -1551,7 +1700,7 @@
         "h": 8,
         "w": 4,
         "x": 0,
-        "y": 83
+        "y": 93
       },
       "fieldConfig": {
         "defaults": {
@@ -1592,7 +1741,7 @@
         "h": 8,
         "w": 10,
         "x": 4,
-        "y": 83
+        "y": 93
       },
       "id": 32,
       "interval": "1m"
@@ -1619,7 +1768,7 @@
         "h": 8,
         "w": 10,
         "x": 14,
-        "y": 83
+        "y": 93
       },
       "id": 33,
       "interval": "1m"
@@ -1649,7 +1798,7 @@
         "h": 10,
         "w": 12,
         "x": 0,
-        "y": 91
+        "y": 101
       },
       "transformations": [
         {
@@ -1727,7 +1876,7 @@
         "h": 10,
         "w": 12,
         "x": 12,
-        "y": 91
+        "y": 101
       },
       "transformations": [
         {
@@ -1817,7 +1966,7 @@
         "h": 10,
         "w": 12,
         "x": 0,
-        "y": 101
+        "y": 111
       },
       "transformations": [
         {
@@ -1891,7 +2040,7 @@
         "h": 10,
         "w": 12,
         "x": 12,
-        "y": 101
+        "y": 111
       },
       "transformations": [
         {
@@ -1959,9 +2108,9 @@
       ],
       "gridPos": {
         "h": 8,
-        "w": 24,
+        "w": 16,
         "x": 0,
-        "y": 111
+        "y": 121
       },
       "options": {
         "showTime": true,
@@ -1971,6 +2120,85 @@
       "id": 38
     },
     {
+      "type": "table",
+      "title": "IPs past 1000 trap hits a day",
+      "description": "nginwho saves at most 1000 trap hits from one IP a day. Past that the IP is still trapped, but its hits are not saved and not counted in the other trap panels. days is how many days it got that far. Country data from ip66.dev (CC BY 4.0)",
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "sum by (ip, country_name) (count_over_time({job=\"syslog\"} |= \"nginwho\" |= \"Stopped saving trap hits from \" | regexp `Stopped saving trap hits from (?P<ip>\\S+) ` [$__range]))",
+          "queryType": "instant",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 121
+      },
+      "transformations": [
+        {
+          "id": "labelsToFields"
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "ip": 0,
+              "country_name": 1
+            },
+            "renameByName": {
+              "Value": "days",
+              "Value #A": "days",
+              "country_name": "country"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "days",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "id": 48,
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "days"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "type": "row",
       "title": "Server",
       "collapsed": false,
@@ -1978,7 +2206,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 119
+        "y": 129
       },
       "id": 39
     },
@@ -2079,7 +2307,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 120
+        "y": 130
       },
       "id": 40
     },
@@ -2141,7 +2369,7 @@
         "h": 8,
         "w": 16,
         "x": 8,
-        "y": 120
+        "y": 130
       },
       "id": 41
     },
@@ -2178,7 +2406,7 @@
         "h": 7,
         "w": 24,
         "x": 0,
-        "y": 128
+        "y": 138
       },
       "id": 42
     },
@@ -2190,7 +2418,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 135
+        "y": 145
       },
       "id": 43
     },
@@ -2215,7 +2443,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 136
+        "y": 146
       },
       "options": {
         "showTime": true,

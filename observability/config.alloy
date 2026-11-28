@@ -120,6 +120,14 @@ loki.process "geoip" {
 		}
 	}
 
+	stage.match {
+		selector = "{job=\"syslog\"} |= \"Stopped saving trap hits from \""
+
+		stage.regex {
+			expression = "Stopped saving trap hits from (?P<ip>\\S+) "
+		}
+	}
+
 	stage.geoip {
 		db      = "/var/lib/alloy/ip66.mmdb"
 		source  = "ip"
