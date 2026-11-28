@@ -343,10 +343,16 @@ These need nothing on your server. Find them in the Grafana Cloud menu.
 | The certificate expires in 14 days | `probe_ssl_earliest_cert_expiry - time() < 14 * 86400` (needs Synthetic Monitoring)              |
 | A flood of requests                | `sum(count_over_time({job=~"nginx\|nginwho"} [15m])) > 5000`                                     |
 | The database grows fast            | `sum({__name__=~"file_size_b\|file_size_bytes", file_name=~"nginwho.db.*"}) - sum({__name__=~"file_size_b\|file_size_bytes", file_name=~"nginwho.db.*"} offset 1h) > 10e6` |
+| The server rebooted                | `time() - node_boot_time_seconds < 600`                                                          |
 
 A small blog gets a few hundred requests in 15 minutes and its database grows by less than
 1 MB an hour. One bot once sent 139,000 requests in 15 minutes and grew the database by 90 MB
 an hour, so the numbers above catch that with lots of room. Change them to fit your site.
+
+A server that reboots in a few minutes is back before a "server is down" alert fires. The
+reboot alert reads the time the server started instead, so it catches every reboot, fast or
+slow. Set its pending period to 0 so it fires on the first check, and its "no data" state to
+OK so the short gap while the server is down does not raise an alert of its own.
 
 This setup stays well inside the free tier's limits of 10,000 metric series and 50 GB of logs
 a month. Grafana Cloud keeps logs and metrics for 14 days on the free tier, and nginwho's
