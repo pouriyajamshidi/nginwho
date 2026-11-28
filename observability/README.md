@@ -341,6 +341,12 @@ These need nothing on your server. Find them in the Grafana Cloud menu.
 | The site is returning errors       | `sum(count_over_time({job=~"nginx\|nginwho"} \|~ "\" 5\\d\\d " [5m])) > 10`                      |
 | The disk is almost full            | `node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"} < 0.1` |
 | The certificate expires in 14 days | `probe_ssl_earliest_cert_expiry - time() < 14 * 86400` (needs Synthetic Monitoring)              |
+| A flood of requests                | `sum(count_over_time({job=~"nginx\|nginwho"} [15m])) > 5000`                                     |
+| The database grows fast            | `sum({__name__=~"file_size_b\|file_size_bytes", file_name=~"nginwho.db.*"}) - sum({__name__=~"file_size_b\|file_size_bytes", file_name=~"nginwho.db.*"} offset 1h) > 10e6` |
+
+A small blog gets a few hundred requests in 15 minutes and its database grows by less than
+1 MB an hour. One bot once sent 139,000 requests in 15 minutes and grew the database by 90 MB
+an hour, so the numbers above catch that with lots of room. Change them to fit your site.
 
 This setup stays well inside the free tier's limits of 10,000 metric series and 50 GB of logs
 a month. Grafana Cloud keeps logs and metrics for 14 days on the free tier, and nginwho's
