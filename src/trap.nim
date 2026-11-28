@@ -105,6 +105,10 @@ const
   apps = ["acme", "northwind", "helios", "lumen", "vertex", "cobalt",
       "meridian", "quanta"]
   users = ["admin", "deploy", "jenkins", "svc-backup", "mgarcia", "twong", "pkoch"]
+  # a few branch names for the endless git body. A new random name on each line
+  # sent tools like git-dumper to fetch each one, and each one gave them more names.
+  # One bot made 4.5 million requests this way, and nginx logged every one of them
+  branches = ["main", "dev", "staging", "release", "hotfix"]
 
   # a flood of hits would fill the disk. past this, and past max_saved_hits_a_day,
   # they are still trapped, just not saved
@@ -311,7 +315,7 @@ proc endlessChunk(trap: Trap, rng: Rng, index: int,
     "<member><name>" & token(rng, 12) & "</name><value><string>" &
         token(rng, 40) & "</string></value></member>\n"
   of gitRepo:
-    token(rng, 40, hexChars) & "\trefs/heads/" & token(rng, 10) & "\n"
+    token(rng, 40, hexChars) & "\trefs/heads/" & rng.state.sample(branches) & "\n"
   else:
     "{\"id\": " & $index & ", \"token\": \"" & token(rng, 32) & "\"},\n"
 

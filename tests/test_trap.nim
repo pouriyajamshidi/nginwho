@@ -4,7 +4,7 @@
 import std/[unittest, asyncdispatch, os]
 from std/asyncnet import newAsyncSocket, connect, send, recv, recvLine, close
 from std/net import Port
-from std/strutils import split, contains, startsWith, repeat
+from std/strutils import split, splitLines, contains, startsWith, repeat
 from std/options import some, none, isNone, get
 import std/tables
 from db_connector/db_sqlite import DbConn, getValue, getAllRows, sql
@@ -502,6 +502,23 @@ suite "live trap":
         sql"SELECT http_method, request_uri, trap, tactic, body FROM trap_hits ORDER BY id")
     check hits == @[@["POST", "/", "post", "endless", "q=1"],
         @["PUT", "/app", "post", "endless", "x"]]
+
+  test "the endless git body names only a few branches, so a git tool runs out of them":
+    const gitPort = 18101
+    let gitDb = tempDir / ("trap_" & $gitPort & ".db")
+    # max_seconds ends the endless body
+    asyncCheck trap(TrapConfig(enabled: true, port: gitPort, maxConnections: 10,
+        maxSeconds: 1, dripMinMs: 1, dripMaxMs: 1, bombs: true, bombAfter: 100,
+        agents: @[("git-dumper", some(endless))]), gitDb)
+    waitFor sleepAsync(200)
+
+    var branches: seq[string]
+    for line in get("/.git/packed-refs", "150.0.0.1", gitPort, "git-dumper").splitLines:
+      let name = line.split("refs/heads/")[^1]
+      if line != "" and name notin branches:
+        branches.add(name)
+    check branches.len > 1
+    check branches.len <= 5
 
   test "a POST waiting on its body takes a place in the trap":
     const fullPort = 18097
