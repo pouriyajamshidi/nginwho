@@ -496,7 +496,20 @@
         "y": 6
       },
       "id": 11,
-      "interval": "1m"
+      "interval": "1m",
+      "maxDataPoints": 150,
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      }
     },
     {
       "type": "timeseries",
@@ -523,7 +536,20 @@
         "y": 6
       },
       "id": 12,
-      "interval": "1m"
+      "interval": "1m",
+      "maxDataPoints": 150,
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      }
     },
     {
       "type": "timeseries",
@@ -551,12 +577,20 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "bytes"
+          "unit": "bytes",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "stacking": {
+              "mode": "normal"
+            }
+          }
         },
         "overrides": []
       },
       "id": 13,
-      "interval": "1m"
+      "interval": "1m",
+      "maxDataPoints": 150
     },
     {
       "type": "row",
@@ -1661,7 +1695,20 @@
         "y": 82
       },
       "id": 30,
-      "interval": "1m"
+      "interval": "1m",
+      "maxDataPoints": 150,
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      }
     },
     {
       "type": "row",
@@ -1744,7 +1791,20 @@
         "y": 93
       },
       "id": 32,
-      "interval": "1m"
+      "interval": "1m",
+      "maxDataPoints": 150,
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      }
     },
     {
       "type": "timeseries",
@@ -1771,7 +1831,20 @@
         "y": 93
       },
       "id": 33,
-      "interval": "1m"
+      "interval": "1m",
+      "maxDataPoints": 150,
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      }
     },
     {
       "type": "table",
