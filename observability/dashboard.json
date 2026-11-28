@@ -2447,6 +2447,49 @@
       "id": 41
     },
     {
+      "type": "stat",
+      "title": "Uptime",
+      "description": "How long since the server last started. It goes back to 0 on a reboot",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${prometheus}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prometheus}"
+          },
+          "expr": "time() - max(node_boot_time_seconds{instance=~\"$instance\"})",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "gridPos": {
+        "h": 7,
+        "w": 4,
+        "x": 0,
+        "y": 138
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "dtdurations"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "graphMode": "none",
+        "colorMode": "none"
+      },
+      "id": 49
+    },
+    {
       "type": "timeseries",
       "title": "nginwho database size",
       "datasource": {
@@ -2477,8 +2520,8 @@
       "description": "The database and its -wal file, where SQLite keeps the newest writes for a while",
       "gridPos": {
         "h": 7,
-        "w": 24,
-        "x": 0,
+        "w": 20,
+        "x": 4,
         "y": 138
       },
       "id": 42
