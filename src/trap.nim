@@ -629,6 +629,12 @@ proc trapRequest(client: AsyncSocket, req: Request, ip: string, cfg: TrapConfig,
       (cfg.maxSavedHitsADay == 0 or savedToday < cfg.maxSavedHitsADay)
   if save:
     savedToday.inc
+  # an unsaved hit writes no "Trapping" line either, so say once when they stop,
+  # or a flood would not show up on the trap's side of the dashboard at all
+  if hits == maxSavedHits + 1:
+    warn(fmt"Stopped saving trap hits from {ip} for today, it passed {maxSavedHits}. It is still trapped")
+  if save and savedToday == cfg.maxSavedHitsADay:
+    warn(fmt"Stopped saving trap hits for today, {savedToday} were saved. Bots are still trapped")
   let chosen = if agent.isSome: agent.get.tactic else: none(Tactic)
   # "after N hits": the first N get played with, the next one gets the bomb
   let gzip = req.header("Accept-Encoding").toLowerAscii.contains("gzip")

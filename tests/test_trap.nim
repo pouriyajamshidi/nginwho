@@ -4,7 +4,9 @@
 import std/[unittest, asyncdispatch, os]
 from std/asyncnet import newAsyncSocket, connect, send, recv, recvLine, close
 from std/net import Port
-from std/strutils import split, splitLines, contains, startsWith, repeat
+from std/strutils import split, splitLines, contains, startsWith, repeat, join
+from std/sequtils import filterIt
+from std/logging import Logger, Level, lvlAll, addHandler, log
 from std/options import some, none, isNone, get
 import std/tables
 from db_connector/db_sqlite import DbConn, getValue, getAllRows, sql
@@ -340,9 +342,24 @@ proc lastCanary(): string =
   getDbConnection(fastDb).getValue(sql"SELECT detail FROM trap_hits ORDER BY id DESC LIMIT 1")
 
 
+type LogLines = ref object of Logger
+  ## Keeps what was logged, to check the lines the dashboard looks for
+  lines: seq[string]
+
+method log(logger: LogLines, level: Level, args: varargs[string, `$`]) =
+  logger.lines.add(args.join)
+
+let logged = LogLines(levelThreshold: lvlAll)
+addHandler(logged)
+
+
+proc loggedWith(text: string): seq[string] =
+  logged.lines.filterIt(text in it)
+
+
 # before the other live traps, since the counts of the day are shared by every trap in the process
 suite "daily limits":
-  test "past max_saved_hits_a_day, hits are trapped but not saved":
+  test "past max_saved_hits_a_day, hits are trapped but not saved, and that is logged once":
     const limitPort = 18098
     let limitDb = tempDir / "trap_limit.db"
     asyncCheck trap(TrapConfig(enabled: true, port: limitPort, maxConnections: 10,
@@ -350,9 +367,23 @@ suite "daily limits":
         maxSavedHitsADay: 2), limitDb)
     waitFor sleepAsync(200)
 
-    for ip in ["120.0.0.1", "120.0.0.2", "120.0.0.3"]:
+    for ip in ["120.0.0.1", "120.0.0.2", "120.0.0.3", "120.0.0.4"]:
       check get("/.env", ip, limitPort).contains("AKIA")
     check getDbConnection(limitDb).getValue(sql"SELECT COUNT(*) FROM trap_hits") == "2"
+    check loggedWith("Stopped saving trap hits for today, 2 were saved").len == 1
+
+  test "past 1000 hits from one IP in a day, its hits are trapped but not saved, and that is logged once":
+    const ipLimitPort = 18102
+    let ipLimitDb = tempDir / "trap_ip_limit.db"
+    asyncCheck trap(TrapConfig(enabled: true, port: ipLimitPort, maxConnections: 10,
+        maxSeconds: 60, dripMinMs: 0, dripMaxMs: 0, bombs: true, bombAfter: 2000), ipLimitDb)
+    waitFor sleepAsync(200)
+
+    # the maze is one page, so 1002 of them are quick
+    for _ in 1 .. 1002:
+      discard get("/.git/", "121.0.0.1", ipLimitPort)
+    check getDbConnection(ipLimitDb).getValue(sql"SELECT COUNT(*) FROM trap_hits") == "1000"
+    check loggedWith("Stopped saving trap hits from 121.0.0.1 for today, it passed 1000").len == 1
 
   test "past max_bombs_a_day, a bot gets an endless body instead of a bomb":
     const bombLimitPort = 18099
