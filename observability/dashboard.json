@@ -619,13 +619,20 @@
             "type": "prometheus",
             "uid": "${prometheus}"
           },
-          "expr": "sum(rate(nginx_http_requests_total{instance=~\"$instance\"}[5m]))",
+          "expr": "round(sum(increase(nginx_http_requests_total{instance=~\"$instance\"}[$__interval])))",
           "legendFormat": "requests"
         }
       ],
+      "maxDataPoints": 150,
       "fieldConfig": {
         "defaults": {
-          "unit": "reqps"
+          "unit": "short",
+          "decimals": 0,
+          "min": 0,
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80
+          }
         },
         "overrides": []
       },
@@ -707,7 +714,7 @@
             "type": "prometheus",
             "uid": "${prometheus}"
           },
-          "expr": "sum(rate(nginx_connections_accepted{instance=~\"$instance\"}[5m]))",
+          "expr": "round(sum(increase(nginx_connections_accepted{instance=~\"$instance\"}[$__interval])))",
           "legendFormat": "accepted"
         },
         {
@@ -716,13 +723,20 @@
             "type": "prometheus",
             "uid": "${prometheus}"
           },
-          "expr": "sum(rate(nginx_connections_handled{instance=~\"$instance\"}[5m]))",
+          "expr": "round(sum(increase(nginx_connections_handled{instance=~\"$instance\"}[$__interval])))",
           "legendFormat": "handled"
         }
       ],
+      "maxDataPoints": 150,
       "fieldConfig": {
         "defaults": {
-          "unit": "cps"
+          "unit": "short",
+          "decimals": 0,
+          "min": 0,
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80
+          }
         },
         "overrides": []
       },
