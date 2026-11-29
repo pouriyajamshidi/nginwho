@@ -2520,11 +2520,56 @@
       "description": "The database and its -wal file, where SQLite keeps the newest writes for a while",
       "gridPos": {
         "h": 7,
-        "w": 20,
+        "w": 10,
         "x": 4,
         "y": 138
       },
       "id": 42
+    },
+    {
+      "type": "timeseries",
+      "title": "Open TCP connections",
+      "description": "TCP connections on the whole server, not only nginx. \"Closing\" are ones that just ended and wait a short while before they go away. A big jump in either can mean a flood of bots",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${prometheus}"
+      },
+      "interval": "1m",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prometheus}"
+          },
+          "expr": "sum(node_netstat_Tcp_CurrEstab{instance=~\"$instance\"})",
+          "legendFormat": "open"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prometheus}"
+          },
+          "expr": "sum(node_sockstat_TCP_tw{instance=~\"$instance\"})",
+          "legendFormat": "closing"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 10,
+        "x": 14,
+        "y": 138
+      },
+      "id": 50
     },
     {
       "type": "row",
