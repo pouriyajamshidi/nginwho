@@ -62,7 +62,7 @@ proc reloadNginx*() =
     info("nginx process reloaded successfully")
 
 
-proc convertDateFormat*(nginxDate: string): string =
+proc convertDateFormat(nginxDate: string): string =
   parse(nginxDate, "d-MMM-yyyy:HH:mm:ss").format(dateFormat)
 
 

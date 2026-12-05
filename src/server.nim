@@ -68,7 +68,7 @@ proc header*(req: Request, name: string): string =
   if req.headers.hasKey(name): $req.headers[name] else: ""
 
 
-proc httpDate*(unixTime: int64): string =
+proc httpDate(unixTime: int64): string =
   times.fromUnix(unixTime).utc.format("ddd, dd MMM yyyy HH:mm:ss 'GMT'")
 
 

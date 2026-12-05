@@ -77,7 +77,7 @@ proc parseCdn*(value: string): Cdn =
     raise newException(ValueError, "must be cloudflare or fastly")
 
 
-proc parseTactic*(value: string): Tactic =
+proc parseTactic(value: string): Tactic =
   try:
     return parseEnum[Tactic](value.toLowerAscii())
   except ValueError:

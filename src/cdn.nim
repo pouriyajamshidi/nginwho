@@ -29,7 +29,7 @@ type
 
 
 const
-  cidrFile* = "/etc/nginx/nginwho" # nginx includes this to trust the CDN's real IP header
+  cidrFile = "/etc/nginx/nginwho" # nginx includes this to trust the CDN's real IP header
   apiUrls: array[Cdn, string] = [
     Cloudflare: "https://api.cloudflare.com/client/v4/ips",
     Fastly: "https://api.fastly.com/public-ip-list"]

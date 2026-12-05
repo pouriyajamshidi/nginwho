@@ -372,7 +372,7 @@ proc play(client: AsyncSocket, req: Request, trap: Trap, tactic: Tactic,
       await client.dripBody(body, cfg, rng, deadline, played)
 
 
-proc classifyQuery*(query: string): Trap =
+proc classifyQuery(query: string): Trap =
   ## What the bot was looking for in the query alone, like ?filename=file:///root/.ssh/id_rsa.
   ## A real link's ?ref= or ?utm_source= is not trapped
   if query == "":
