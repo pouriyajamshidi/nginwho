@@ -6,6 +6,8 @@
 
 ---
 
+[![Downloads](https://img.shields.io/github/downloads/pouriyajamshidi/nginwho/total.svg?label=DOWNLOADS&logo=github)](https://github.com/pouriyajamshidi/nginwho/releases)
+
 **nginwho** is a small and fast tool that looks after your website. It tells you who visits
 your site, shows the real visitor IP when you are behind a CDN, keeps everyone but your CDN
 away from your server, and wastes the time of the bots that scan your site for secrets.
