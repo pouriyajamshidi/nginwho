@@ -1444,7 +1444,7 @@
     },
     {
       "type": "geomap",
-      "title": "Visitors by country",
+      "title": "Requests by country",
       "description": "Country and network data from ip66.dev (CC BY 4.0)",
       "datasource": {
         "type": "loki",
@@ -1506,7 +1506,7 @@
         "layers": [
           {
             "type": "markers",
-            "name": "Visitors",
+            "name": "Requests",
             "location": {
               "mode": "lookup",
               "lookup": "country",
