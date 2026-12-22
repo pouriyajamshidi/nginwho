@@ -185,6 +185,10 @@ suite "server":
     let line = accessLogLine("1.2.3.4", "GET / HTTP/1.1", 200, 0, "", "a\"b")
     check line.endsWith("\"GET / HTTP/1.1\" 200 0 \"-\" \"a\\x22b\"\n")
 
+  test "escapes every byte above ASCII in logs like nginx":
+    let line = accessLogLine("1.2.3.4", "GET /\x9b HTTP/1.1", 200, 0, "\xc2\x9b", "“")
+    check line.endsWith(r""""GET /\x9B HTTP/1.1" 200 0 "\xC2\x9B" "\xE2\x80\x9C"""" & "\n")
+
 
 suite "server with the trap":
   test "probes are trapped, real files and typos are served as usual":

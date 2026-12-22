@@ -498,6 +498,24 @@ suite "live trap":
     check db.getValue(sql"SELECT body FROM trap_hits ORDER BY id DESC LIMIT 1") ==
         payload[0 ..< 1024]
 
+  test "control characters and broken UTF-8 in a path are logged as \\xNN, and saved as sent":
+    let db = getDbConnection(fastDb)
+    for (path, saved, shown) in [
+      ("/.env%C2%9B2J", "/.env\xc2\x9b2J", r"/.env\xC2\x9B2J"),
+      ("/.env%9B2J", "/.env\x9b2J", r"/.env\x9B2J"),
+      ("/.env\x9b2J", "/.env\x9b2J", r"/.env\x9B2J"), # sent without the % form
+      # good text stays readable, also when one of its bytes is 0x9c like in the quote
+      ("/.env/%E2%80%9C%D0%9B%F0%9F%98%80", "/.env/“Л😀", "/.env/“Л😀"),
+    ]:
+      logged.lines = @[]
+      discard get(path, "45.9.1.14")
+      check db.getValue(sql"SELECT request_uri FROM trap_hits ORDER BY id DESC LIMIT 1") == saved
+      # the dashboard reads both lines
+      check loggedWith("Trapping ") == @["Trapping 45.9.1.14 in the drip for " & shown & " (env)"]
+      let held = loggedWith("Trap held ")
+      check held.len == 1
+      check held[0].contains(" seconds in the drip for " & shown & ", sent ")
+
   test "a plugin call to admin-ajax.php gets a fake file, other wp-admin pages the login":
     let db = getDbConnection(fastDb)
     discard ask("POST", "/wp-admin/admin-ajax.php", "45.9.1.13", fastPort, "curl",

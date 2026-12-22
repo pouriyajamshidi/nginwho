@@ -27,6 +27,7 @@ from nginx import dateFormat
 from server import Request, TrapHook, readRequest, readBody, header,
     responseHead, headTimeout, sendTimed, ipKey
 from database import TrapHit, getDbConnection, createTables, insertTrapHit, finishTrapHit
+from report import printable
 
 
 type
@@ -695,7 +696,7 @@ proc trapRequest(client: AsyncSocket, req: Request, ip: string, cfg: TrapConfig,
   if tactic == bomb and req.httpMethod != "HEAD" and not takeBomb(cfg):
     tactic = endless
   if save:
-    info(fmt"Trapping {ip} in the {tactic} for {req.path} ({trap})")
+    info(fmt"Trapping {ip} in the {tactic} for {printable(req.path)} ({trap})")
 
   # the same bot asking for the same file twice sees the same fake content
   let rng = newRng(hash(ip & req.path))
@@ -721,7 +722,7 @@ proc trapRequest(client: AsyncSocket, req: Request, ip: string, cfg: TrapConfig,
         substr(played.detail, 0, maxSavedBytes - 1))
     # the dashboard adds these up to show how much bot time we wasted
     if save:
-      info(fmt"Trap held {ip} for {seconds} seconds in the {tactic} for {req.path}, sent {played.bytes} bytes")
+      info(fmt"Trap held {ip} for {seconds} seconds in the {tactic} for {printable(req.path)}, sent {played.bytes} bytes")
   return true
 
 

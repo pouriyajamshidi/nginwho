@@ -145,8 +145,8 @@ proc isSafe(rune: Rune): bool =
   return isCharacter and not isControl
 
 
-proc printable(text: string): string =
-  ## Bots choose what gets saved, like the passwords they try. Escape codes in it
+proc printable*(text: string): string =
+  ## Bots choose what gets saved and logged, like the passwords they try. Escape codes in it
   ## must not reach the terminal, and neither must broken UTF-8, as some terminals
   ## read a lone \x9B as the start of an escape code
   var i = 0
