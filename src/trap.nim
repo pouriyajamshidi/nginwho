@@ -116,7 +116,7 @@ const
   maxSavedHits = 1000 # per IP per day
   # IPs counted in a day. past it a new IP is not counted, so it never gets the bomb
   maxCountedIPs = 100_000
-  maxSavedBytes = 1024 # of the URI, user agent, detail and body
+  maxSavedBytes = 1024 # of the URI, user agent, detail and body, and of the path in the log
 
 var
   templates = builtinTemplates         # the fake files we send
@@ -695,8 +695,11 @@ proc trapRequest(client: AsyncSocket, req: Request, ip: string, cfg: TrapConfig,
   # a HEAD request gets no body, so it does not use up a bomb
   if tactic == bomb and req.httpMethod != "HEAD" and not takeBomb(cfg):
     tactic = endless
+  # syslog cuts a line at 8 KB, and the dashboard needs the trap's name at its end.
+  # printable makes up to four characters out of a byte, so this is 4 KB at most
+  let shownPath = printable(substr(req.path, 0, maxSavedBytes - 1))
   if save:
-    info(fmt"Trapping {ip} in the {tactic} for {printable(req.path)} ({trap})")
+    info(fmt"Trapping {ip} in the {tactic} for {shownPath} ({trap})")
 
   # the same bot asking for the same file twice sees the same fake content
   let rng = newRng(hash(ip & req.path))
@@ -722,7 +725,7 @@ proc trapRequest(client: AsyncSocket, req: Request, ip: string, cfg: TrapConfig,
         substr(played.detail, 0, maxSavedBytes - 1))
     # the dashboard adds these up to show how much bot time we wasted
     if save:
-      info(fmt"Trap held {ip} for {seconds} seconds in the {tactic} for {printable(req.path)}, sent {played.bytes} bytes")
+      info(fmt"Trap held {ip} for {seconds} seconds in the {tactic} for {shownPath}, sent {played.bytes} bytes")
   return true
 
 

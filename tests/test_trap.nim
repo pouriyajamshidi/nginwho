@@ -516,6 +516,19 @@ suite "live trap":
       check held.len == 1
       check held[0].contains(" seconds in the drip for " & shown & ", sent ")
 
+  test "a very long path is cut in the log lines, so syslog keeps the name of the trap at the end":
+    for (path, shown) in [
+      ("/.env/" & "a".repeat(8000), "/.env/" & "a".repeat(1018)),
+      # sent as raw bytes, each one takes four characters in the log
+      ("/.env/" & "\x9b".repeat(8000), "/.env/" & r"\x9B".repeat(1018)),
+    ]:
+      logged.lines = @[]
+      discard get(path, "45.9.1.15")
+      check loggedWith("Trapping ") == @["Trapping 45.9.1.15 in the drip for " & shown & " (env)"]
+      let held = loggedWith("Trap held ")
+      check held.len == 1
+      check held[0].contains(" seconds in the drip for " & shown & ", sent ")
+
   test "a plugin call to admin-ajax.php gets a fake file, other wp-admin pages the login":
     let db = getDbConnection(fastDb)
     discard ask("POST", "/wp-admin/admin-ajax.php", "45.9.1.13", fastPort, "curl",
