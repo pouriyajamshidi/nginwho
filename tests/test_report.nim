@@ -28,6 +28,10 @@ suite "report table":
     check lines[0].text == "1  " & "x".repeat(49) & "…  " & "       1  100.0%  "
     check lines[0].bar == "█".repeat(20)
 
+  test "a report can have wider columns":
+    let lines = formatTable(@["Sent"], @[@["x".repeat(99), "1"]], 1, maxWidth = 80).lines
+    check lines[0].text.startsWith("1  " & "x".repeat(79) & "…  ")
+
   test "non-ASCII values line up":
     let lines = formatTable(@["URI", "Status"],
         @[@["/café", "404", "2"], @["/ab", "500", "1"]], 3).lines

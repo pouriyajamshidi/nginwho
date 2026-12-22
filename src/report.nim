@@ -13,7 +13,8 @@ from database import getDbConnection, closeDbConnection, createTables,
     hasOldSchema, getTopIPs, getTopURIs, getTopUnsuccessfulRequests,
         getTopReferrers, getTopUserAgents, getNonDefaults,
     getTotalRequests, getTotalNonDefaults, getSpan,
-    getTopTrappedIPs, getTopTraps, getTopTrappedURIs, getTrappedCredentials, getTrapTotals
+    getTopTrappedIPs, getTopTraps, getTopTrappedURIs, getTrappedCredentials,
+    getTopTrappedBodies, getTrapTotals
 
 
 const
@@ -30,6 +31,7 @@ type
     query: proc (db: DbConn, num: int, since: string): seq[Row] {.nimcall.}
     allTimeOnly: bool
     isTrap: bool # counts and percentages are against trap hits, not all requests
+    maxWidth: int = maxColumnWidth
 
   TimeWindow = tuple[name: string, duration: Duration]
 
@@ -53,6 +55,8 @@ let reports = [
       query: getTopTrappedURIs, isTrap: true),
   Report(name: "Trap: credentials tried", columns: @["IP address",
       "Credentials"], query: getTrappedCredentials, isTrap: true),
+  Report(name: "Trap: what they sent", columns: @["Sent", "URI"],
+      query: getTopTrappedBodies, isTrap: true, maxWidth: 80),
 ]
 
 # a zero duration means all time
@@ -172,7 +176,7 @@ proc fit(text: string, width: int): string =
 
 
 proc formatTable*(columns: seq[string], rows: seq[Row], total: int,
-    countHeader = "Requests"): tuple[header: string, lines: seq[tuple[text, bar: string]]] =
+    countHeader = "Requests", maxWidth = maxColumnWidth): tuple[header: string, lines: seq[tuple[text, bar: string]]] =
   ## Returns the header and one line per row. The bar is on its own, so it can get a color.
   ## Every row has one value per column and then its count
   var rows = rows
@@ -185,7 +189,7 @@ proc formatTable*(columns: seq[string], rows: seq[Row], total: int,
     var width = runeLen(column)
     for row in rows:
       width = max(width, runeLen(row[i]))
-    widths.add(min(width, maxColumnWidth))
+    widths.add(min(width, maxWidth))
 
   var counts: seq[int]
   for row in rows:
@@ -251,7 +255,7 @@ proc showResults(db: DbConn, report: Report, num: int, window: TimeWindow) =
     return
 
   let countHeader = if report.isTrap: "Hits" else: "Requests"
-  let (header, lines) = formatTable(report.columns, rows, total, countHeader)
+  let (header, lines) = formatTable(report.columns, rows, total, countHeader, report.maxWidth)
   stdout.styledWriteLine(styleBright, styleUnderscore, "  ", header)
   for (text, bar) in lines:
     stdout.styledWriteLine("  ", text, fgGreen, bar)

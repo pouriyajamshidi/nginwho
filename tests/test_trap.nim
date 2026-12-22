@@ -16,7 +16,8 @@ from db_connector/db_sqlite import DbConn, getRow, getValue, getAllRows, sql
 from trap import TrapConfig, Tactic, classify, trap, findAgent, countHit,
     submittedCredentials, loadTemplates
 from database import TrapHit, getDbConnection, createTables, insertTrapHit, finishTrapHit,
-    getTopTrappedIPs, getTopTraps, getTopTrappedURIs, getTrappedCredentials, getTrapTotals
+    getTopTrappedIPs, getTopTraps, getTopTrappedURIs, getTrappedCredentials,
+    getTopTrappedBodies, getTrapTotals
 
 # not UTC, so saving the local time of a hit shows. written out so it works without tzdata
 putEnv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3")
@@ -346,6 +347,22 @@ suite "trap hits":
       requestURI: "/.env", userAgent: "x", trap: "env", tactic: "drip"))
     db.finishTrapHit(id2, 10, 1, "AKIAEXAMPLE")
     check getTrappedCredentials(db, 10).len == 1
+
+  test "what bots sent is reported, without the logins and the empty ones":
+    let db = newDb()
+    let start = "<?php " & "a".repeat(94)
+    for (uri, body, detail) in [
+      # the same start with a random end is the same thing
+      ("/a.php", start & "1", ""),
+      ("/a.php", start & "2", ""),
+      ("/graphql", "{}", "AKIAEXAMPLE"),
+      ("/wp-login.php", "log=admin&pwd=hunter2", "tried admin:hunter2"),
+      ("/.env", "", ""),
+    ]:
+      let id = db.insertTrapHit(TrapHit(date: "2026-09-22 10:00:00", remoteIP: "1.1.1.1",
+        httpMethod: "POST", requestURI: uri, userAgent: "x", trap: "x", tactic: "drip", body: body))
+      db.finishTrapHit(id, 10, 1, detail)
+    check getTopTrappedBodies(db, 10) == @[@[start, "/a.php", "2"], @["{}", "/graphql", "1"]]
 
 
 # live traps in this process, talked to over a real socket

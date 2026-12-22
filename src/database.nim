@@ -561,6 +561,19 @@ proc getTrappedCredentials*(db: DbConn, num: int, since = ""): seq[Row] =
     LIMIT ?"""), since, num)
 
 
+proc getTopTrappedBodies*(db: DbConn, num: int, since = ""): seq[Row] =
+  ## What bots sent to the trap, like the code they hoped to run. Logins are left out,
+  ## they have their own report. Only the start is compared, as many end in a random part
+  info(fmt"Getting top {num} trapped bodies")
+  return db.getAllRows(sql(fmt"""
+    SELECT substr(body, 1, 100) AS start, request_uri, COUNT(*) AS hits
+    FROM trap_hits
+    WHERE date >= {toUnixOrAll} AND body != '' AND IFNULL(detail, '') NOT LIKE 'tried %'
+    GROUP BY start, request_uri
+    ORDER BY hits DESC, start, request_uri
+    LIMIT ?"""), since, num)
+
+
 proc getTrapTotals*(db: DbConn, since = ""): tuple[hits, seconds, bytes: int] =
   ## Total hits, seconds wasted and bytes sent, for the report header
   let row = db.getRow(sql(fmt"""
