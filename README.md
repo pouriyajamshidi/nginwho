@@ -15,14 +15,15 @@ so you only use what you need.
 
 ## TLDR
 
-Every feature on, for a static site in `/var/www/html` behind Cloudflare. nginwho serves the
-site itself, so stop nginx first if it uses port 80.
+Almost every feature on, for a static site in `/var/www/html` behind Cloudflare. nginwho serves
+the site itself, so stop nginx first if it uses port 80.
 
 - The server speaks plain HTTP here, so set Cloudflare's SSL mode to Flexible. For HTTPS, see
   [Serving your site without nginx](#serving-your-site-without-nginx).
 - On Fastly, change `name = cloudflare` to `name = fastly`.
 - Not behind a CDN? Remove the `show_real_ips` and `block_untrusted_cidrs` lines, or only the
   CDN could reach your site.
+- [Lockdown](#locking-down-your-server) is left out, since a wrong SSH port locks you out.
 
 ```bash
 curl -fLo nginwho https://github.com/pouriyajamshidi/nginwho/releases/latest/download/nginwho &&
@@ -962,6 +963,10 @@ free tier of Grafana Cloud, and you can try it all on your machine first with Do
 - **The database is upgraded once** the first time the new version starts or runs a report.
   This takes a few seconds, or about half a minute with millions of visits. Older versions can't
   read an upgraded database, so keep a copy if you may go back.
+- **Upgrade on the server itself.** Saved dates are converted to UTC using the time zone of the
+  machine that does it, so opening the database on your laptop first could save wrong times.
+- **Unknown flags and values after a space now stop nginwho.** Before, they were quietly ignored.
+  Write `--omitReferrer=example.com`, not `--omitReferrer example.com`.
 
 The full list of changes is in the [changelog](CHANGELOG.md).
 
