@@ -355,13 +355,14 @@ A small blog gets a few hundred requests in 15 minutes and its database grows by
 1 MB an hour. One bot once sent 139,000 requests in 15 minutes and grew the database by 90 MB
 an hour, so the numbers above catch that with lots of room. Change them to fit your site.
 
-A server that reboots in a few minutes is back before a "server is down" alert fires. The
-reboot alert reads the time the server started instead, so it catches every reboot, fast or
-slow. Set its pending period to 0 so it fires on the first check, and its "no data" state to
-OK so the short gap while the server is down does not raise an alert of its own. Do the same
-for the nginx and nginwho ones. nginx counts its requests from 0 again after a restart, but
-not after a reload, so a renewed certificate does not set it off. nginwho logs
-`Starting nginwho` each time it starts.
+For the three restart alerts, set the pending period to 0 so they fire on the first check, and the
+"no data" state to OK so the short gap during a restart doesn't raise an alert of its own.
+
+- **Server:** it reads the time the server started, so it catches a fast reboot that a "server is
+  down" alert would miss.
+- **nginx:** it counts requests from 0 again after a restart, but not after a reload, so a renewed
+  certificate does not set it off.
+- **nginwho:** it logs `Starting nginwho` each time it starts.
 
 This setup stays well inside the free tier's limits of 10,000 metric series and 50 GB of logs
 a month. Grafana Cloud keeps logs and metrics for 14 days on the free tier, and nginwho's
