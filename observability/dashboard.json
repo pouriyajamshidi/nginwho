@@ -1574,7 +1574,8 @@
             },
             "renameByName": {
               "Value": "hits",
-              "Value #A": "hits"
+              "Value #A": "hits",
+              "country_name": "country"
             }
           }
         },
@@ -2067,7 +2068,8 @@
             },
             "renameByName": {
               "Value": "hits",
-              "Value #A": "hits"
+              "Value #A": "hits",
+              "country_name": "country"
             }
           }
         },
