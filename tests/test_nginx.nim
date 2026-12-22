@@ -1,4 +1,5 @@
 import std/[unittest, os, json]
+from std/posix import tzset
 from std/options import isSome, isNone, get
 from std/strutils import contains, count, repeat
 
@@ -6,6 +7,11 @@ from nginx import Log, parseLogEntry, isStaticAsset, isFromDomain, readNewLines,
     LastRead, offsetAfterLastInserted
 from cdn import Cdn, getCurrentEtag, parseCidrsResponse,
     populateReverseProxyFile, trustRanges, updateNginx, visitorIP
+
+# a time zone with summer time, UTC+1 and UTC+2, so mixing up local time and UTC shows.
+# written out with its rules instead of as Europe/Amsterdam, so it works without tzdata
+putEnv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3")
+tzset()
 
 let tempDir = getTempDir() / "nginwho_test_nginx"
 createDir(tempDir)
@@ -113,12 +119,31 @@ suite "parseLogEntry":
       let line = """203.0.113.7 - - [13/Sep/2026:10:15:32 +0000] "GET / HTTP/1.1" """ & numbers & """ "-" "curl/8.0""""
       check parseLogEntry(line, "").nonDefault == line
 
+  test "dates are turned into UTC with the offset of the line":
+    for (nginxDate, utcDate) in {
+      "10/Oct/2026:13:55:36 +0200": "2026-10-10 11:55:36",
+      "01/Jan/2027:03:00:00 +0530": "2026-12-31 21:30:00",
+      "31/Dec/2026:20:00:00 -0500": "2027-01-01 01:00:00",
+      # the clock goes back, so 02:30 comes twice
+      "25/Oct/2026:02:30:00 +0200": "2026-10-25 00:30:00",
+      "25/Oct/2026:02:30:00 +0100": "2026-10-25 01:30:00",
+      # the clock goes forward, so 02:30 does not exist here, but it does in UTC
+      "29/Mar/2026:01:59:59 +0100": "2026-03-29 00:59:59",
+      "29/Mar/2026:03:00:00 +0200": "2026-03-29 01:00:00",
+      "29/Mar/2026:02:30:00 +0000": "2026-03-29 02:30:00",
+    }:
+      check parseLogEntry("1.1.1.1 - - [" & nginxDate & """] "GET / HTTP/1.1" 200 1 "-" "curl/8.0"""",
+          "").date == utcDate
+
   test "a bad date becomes non-default instead of crashing":
-    let bad = """203.0.113.7 - - [99/Foo/2026:10:15:32 +0000] "GET / HTTP/1.1" 200 1 "-" "curl/8.0""""
-    let log = parseLogEntry(bad, "")
-    check log.nonDefault == bad
-    # or the IP would be counted for a request that is not saved
-    check log.remoteIP == ""
+    for date in ["[99/Foo/2026:10:15:32 +0000]", "[13/Sep/2026:10:15:32 0000]",
+        "[13/Sep/2026:10:15:32 +02]", "[13/Sep/2026:10:15:32 +]", "[13/Sep/2026:10:15:32 CEST]",
+        "[13/Sep/2026:10:15:32 ]", "[13/Sep/2026:10:15:32]", "[13/Sep/2026:10:15:32 +0200"]:
+      let bad = "203.0.113.7 - - " & date & """ "GET / HTTP/1.1" 200 1 "-" "curl/8.0""""
+      let log = parseLogEntry(bad, "")
+      check log.nonDefault == bad
+      # or the IP would be counted for a request that is not saved
+      check log.remoteIP == ""
 
   test "empty line":
     check parseLogEntry("", "").nonDefault == ""

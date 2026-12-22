@@ -15,7 +15,7 @@ from std/tables import Table, toTable, `[]`, `[]=`, initTable, hasKey,
 from std/strutils import toLowerAscii, contains, endsWith, startsWith, replace,
     split, strip, join
 from std/strformat import fmt
-from std/times import epochTime, now, format
+from std/times import epochTime, now, utc, format
 from std/uri import decodeUrl
 from std/xmltree import escape
 from std/options import Option, some, none, isSome, isNone, get
@@ -674,7 +674,7 @@ proc trapRequest(client: AsyncSocket, req: Request, ip: string, cfg: TrapConfig,
   # the hit is saved before the trap starts, so we know who tried what right away.
   # a slow drip can hold a bot that already hung up for a long time before a send fails
   let id = if not save: -1'i64 else: db.insertTrapHit(TrapHit(
-    date: now().format(dateFormat),
+    date: now().utc.format(dateFormat),
     remoteIP: ip,
     httpMethod: req.httpMethod,
     requestURI: substr(req.path & req.query, 0, maxSavedBytes - 1),

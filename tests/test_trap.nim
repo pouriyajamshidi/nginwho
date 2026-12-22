@@ -4,17 +4,23 @@
 import std/[unittest, asyncdispatch, os]
 from std/asyncnet import newAsyncSocket, connect, send, recv, recvLine, close
 from std/net import Port
-from std/strutils import split, splitLines, contains, startsWith, repeat, join
+from std/strutils import split, splitLines, contains, startsWith, repeat, join, parseInt
 from std/sequtils import filterIt
 from std/logging import Logger, Level, lvlAll, addHandler, log
 from std/options import some, none, isNone, get
 import std/tables
+from std/posix import tzset
+from std/times import epochTime
 from db_connector/db_sqlite import DbConn, getValue, getAllRows, sql
 
 from trap import TrapConfig, Tactic, classify, trap, findAgent, countHit,
     submittedCredentials, loadTemplates
 from database import TrapHit, getDbConnection, createTables, insertTrapHit, finishTrapHit,
     getTopTrappedIPs, getTopTraps, getTopTrappedURIs, getTrappedCredentials, getTrapTotals
+
+# not UTC, so saving the local time of a hit shows. written out so it works without tzdata
+putEnv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3")
+tzset()
 
 
 suite "classify":
@@ -473,6 +479,11 @@ suite "live trap":
     check lastCanary() == ""
     discard get("/etc/passwd", "45.9.1.10")
     check lastCanary() == ""
+
+  test "a hit is saved in UTC":
+    discard get("/.git/HEAD", "45.9.1.10")
+    let date = getDbConnection(fastDb).getValue(sql"SELECT date FROM trap_hits ORDER BY id DESC LIMIT 1")
+    check abs(epochTime() - date.parseInt.float) < 60
 
   test "the body of a POST is saved, and the credentials in it win over the canary":
     discard ask("POST", "/.env", "45.9.1.12", fastPort, "curl", "user=admin&pass=hunter2")

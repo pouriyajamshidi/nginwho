@@ -1,4 +1,5 @@
 import std/[unittest, times, os]
+from std/posix import tzset
 from std/strutils import parseInt
 from std/strformat import fmt
 from db_connector/db_sqlite import DbConn, Row, open, close, exec, getAllRows,
@@ -10,6 +11,11 @@ from database import TrapHit, getDbConnection, closeDbConnection, createTables, 
     getTopUnsuccessfulRequests, getNonDefaults, getTotalRequests, getTotalNonDefaults, getSpan,
     hasOldSchema, insertTrapHit
 
+
+# a time zone with summer time, UTC+1 and UTC+2, so mixing up local time and UTC shows.
+# written out with its rules instead of as Europe/Amsterdam, so it works without tzdata
+putEnv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3")
+tzset()
 
 proc newDb(): DbConn =
   result = getDbConnection(":memory:")
@@ -79,6 +85,23 @@ proc oldDb(isV2: bool): DbConn =
       FOREIGN KEY (authenticated_user_id) REFERENCES authenticated_users(id)
     )"""))
   result.exec(sql(fmt"CREATE INDEX idx_nginwho_date ON nginwho({dateColumn})"))
+
+  if not isV2:
+    result.exec(sql"""CREATE TABLE trap_hits
+      (
+        id INTEGER PRIMARY KEY,
+        date INTEGER NOT NULL,
+        remote_ip TEXT NOT NULL,
+        http_method TEXT NOT NULL,
+        request_uri TEXT NOT NULL,
+        user_agent TEXT NOT NULL,
+        trap TEXT NOT NULL,
+        tactic TEXT NOT NULL,
+        bytes_sent INTEGER NOT NULL,
+        seconds INTEGER NOT NULL,
+        detail TEXT,
+        body TEXT
+      )""")
 
   if isV2:
     result.exec(sql"INSERT INTO dates (id, date) VALUES (7, '2026-09-13 10:00:05'), (8, '2026-09-13 10:00:06')")
@@ -289,7 +312,7 @@ suite "database":
     check db.getTotalRequests() == 6
     check db.getTotalRequests(since) == 3
 
-  test "totals count every row and give the first and last date":
+  test "totals count every row and give the first and last date in local time":
     let db = newDb()
     check db.getSpan("nginwho") == (0, "", "")
     check db.getSpan("trap_hits") == (0, "", "")
@@ -299,8 +322,8 @@ suite "database":
     discard db.insertTrapHit(TrapHit(date: "2026-09-20 12:00:00", remoteIP: "9.9.9.9",
         httpMethod: "GET", requestURI: "/.env", userAgent: "bot", trap: "env", tactic: "drip"))
 
-    check db.getSpan("nginwho") == (3, "2024-11-01 08:30:00", "2026-09-26 23:59:59")
-    check db.getSpan("trap_hits") == (1, "2026-09-20 12:00:00", "2026-09-20 12:00:00")
+    check db.getSpan("nginwho") == (3, "2024-11-01 09:30:00", "2026-09-27 01:59:59")
+    check db.getSpan("trap_hits") == (1, "2026-09-20 14:00:00", "2026-09-20 14:00:00")
 
   test "the date index exists":
     check newDb().getValue(sql"SELECT 1 FROM sqlite_master WHERE name = 'idx_nginwho_date'") == "1"
@@ -314,11 +337,12 @@ suite "database":
 
       createTables(db)
       check not db.hasOldSchema()
+      # they were saved in local time
       check db.allLogs() == @[
-        @["2026-09-13 10:00:05", "1.1.1.1", "GET", "/a", "200", "5120", "https://x.com", "curl/8.0"],
-        @["2026-09-13 10:00:06", "2.2.2.2", "GET", "/b", "404", "0", "", "curl/8.0"],
+        @["2026-09-13 08:00:05", "1.1.1.1", "GET", "/a", "200", "5120", "https://x.com", "curl/8.0"],
+        @["2026-09-13 08:00:06", "2.2.2.2", "GET", "/b", "404", "0", "", "curl/8.0"],
         # text that was saved as a status or size
-        @["2026-09-13 10:00:05", "1.1.1.1", "GET", "/b", "0", "0", "", "curl/8.0"],
+        @["2026-09-13 08:00:05", "1.1.1.1", "GET", "/b", "0", "0", "", "curl/8.0"],
       ]
       check db.getAllRows(sql"SELECT id FROM nginwho ORDER BY id") == @[@["3"], @["5"], @["9"]]
       check db.getValue(sql"SELECT DISTINCT typeof(date) || typeof(status_code) || typeof(response_size) FROM nginwho") ==
@@ -334,6 +358,55 @@ suite "database":
       check db.count("nginwho") == 4
       check db.getLastRow().requestURI == "/new"
       check db.getTopIPs(1) == @[@["1.1.1.1", "3"]]
+
+  test "dates saved in local time are turned into UTC, and only once":
+    const localToUtc = [
+      ("2026-01-15 12:00:00", "2026-01-15 11:00:00"),
+      ("2026-07-15 12:00:00", "2026-07-15 10:00:00"),
+      # the last second before the clock goes forward and the first one after
+      ("2026-03-29 01:59:59", "2026-03-29 00:59:59"),
+      ("2026-03-29 03:00:00", "2026-03-29 01:00:00"),
+      # around the hour that comes twice when the clock goes back
+      ("2026-10-25 01:59:59", "2026-10-24 23:59:59"),
+      ("2026-10-25 03:00:00", "2026-10-25 02:00:00"),
+    ]
+    for isV2 in [true, false]:
+      let db = oldDb(isV2)
+      db.exec(sql"DELETE FROM nginwho")
+      for (local, _) in localToUtc:
+        # v2 had no trap
+        if isV2:
+          db.exec(sql"INSERT INTO dates (date) VALUES (?)", local)
+        else:
+          check db.insertTrapHit(TrapHit(date: local, remoteIP: "9.9.9.9")) > 0
+        let date = if isV2: "last_insert_rowid()" else: fmt"CAST(strftime('%s', '{local}') AS INTEGER)"
+        db.exec(sql(fmt"INSERT INTO nginwho VALUES (NULL, {date}, 1, 1, 1, 4, 1, 1, 1, NULL, NULL)"))
+      check db.hasOldSchema()
+
+      for _ in 1 .. 2:
+        createTables(db)
+        check not db.hasOldSchema()
+        let trapDates = db.getAllRows(sql"SELECT datetime(date, 'unixepoch') FROM trap_hits ORDER BY id")
+        check trapDates.len == (if isV2: 0 else: localToUtc.len)
+        for i, (_, utcDate) in localToUtc:
+          check db.allLogs()[i][0] == utcDate
+          if not isV2:
+            check trapDates[i][0] == utcDate
+
+      # the report still shows the local time
+      check db.getSpan("nginwho") == (6, "2026-01-15 12:00:00", "2026-10-25 03:00:00")
+
+  test "the last log is still found in the log file after its date is turned into UTC":
+    let path = getTempDir() / "nginwho_test_upgrade.log"
+    writeFile(path, """1.1.1.1 - - [13/Sep/2026:10:00:05 +0200] "GET /b HTTP/1.1" 200 1 "-" "curl/8.0"""" & "\n")
+    for isV2 in [true, false]:
+      let db = oldDb(isV2)
+      createTables(db)
+
+      let file = open(path)
+      defer: file.close()
+      # not 0, or the whole log is counted again
+      check offsetAfterLastInserted(file, db.getLastRow(), LastRead()) == file.getFileSize()
 
   test "a database file uses WAL and enforces foreign keys":
     let path = getTempDir() / "nginwho_test_wal.db"

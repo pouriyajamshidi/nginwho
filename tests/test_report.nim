@@ -1,7 +1,17 @@
 import std/unittest
+from std/times import initDuration, now, utc, hours, format, `-`
+from std/os import putEnv
+from std/posix import tzset
 from std/strutils import repeat, startsWith
 
-from report import formatTable, formatTotals, formatSeconds
+from nginx import Log, dateFormat
+from database import getDbConnection, createTables, insertLogs, getTopURIs
+from report import formatTable, formatTotals, formatSeconds, since
+
+# a time zone with summer time, UTC+1 and UTC+2, so mixing up local time and UTC shows.
+# written out with its rules instead of as Europe/Amsterdam, so it works without tzdata
+putEnv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3")
+tzset()
 
 
 suite "report table":
@@ -81,6 +91,16 @@ suite "report table":
       "Trap hits              0",
       "Bot time wasted   3h 20m",
     ]
+
+  test "a time window goes back from now, whatever the time zone":
+    let db = getDbConnection(":memory:")
+    createTables(db)
+    for hoursAgo in [0, 23, 25]:
+      let date = (now().utc - hoursAgo.hours).format(dateFormat)
+      check insertLogs(db, @[Log(date: date, remoteIP: "1.1.1.1", httpMethod: "GET",
+          requestURI: "/" & $hoursAgo, statusCode: "200", responseSize: "1", userAgent: "curl")])
+    let start = since(("last 24 hours", initDuration(days = 1)))
+    check db.getTopURIs(10, start) == @[@["/0", "1"], @["/23", "1"]]
 
   test "bot time reads like the trap reports":
     check formatSeconds(45) == "45s"

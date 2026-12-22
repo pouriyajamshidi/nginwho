@@ -28,7 +28,7 @@ type
 
 
 const
-  # dates are saved as unix seconds, 4 bytes instead of a 19 character string.
+  # dates are saved as unix seconds, in UTC, 4 bytes instead of a 19 character string.
   # strftime instead of unixepoch because unixepoch needs SQLite 3.38
   toUnix = "CAST(strftime('%s', ?) AS INTEGER)"
   # an empty `since` means all time
@@ -209,10 +209,12 @@ proc getTotalNonDefaults*(db: DbConn): int =
 
 proc getSpan*(db: DbConn, table: string):
     tuple[count: int, first, last: string] =
-  ## How many rows the nginwho or trap_hits table has, and the dates of the first and last one.
-  ## The dates are empty when the table is
+  ## How many rows the nginwho or trap_hits table has, and the dates of the first and last one,
+  ## in local time as people read them. The dates are empty when the table is
   let row = db.getRow(sql(fmt"""
-    SELECT COUNT(*), IFNULL(datetime(MIN(date), 'unixepoch'), ''), IFNULL(datetime(MAX(date), 'unixepoch'), '')
+    SELECT COUNT(*),
+      IFNULL(datetime(MIN(date), 'unixepoch', 'localtime'), ''),
+      IFNULL(datetime(MAX(date), 'unixepoch', 'localtime'), '')
     FROM {table}"""))
   return (parseInt(row[0]), row[1], row[2])
 
@@ -223,16 +225,20 @@ proc hasColumn(db: DbConn, column: string): bool =
 
 
 proc hasOldSchema*(db: DbConn): bool =
-  ## Databases from older versions keep status codes and response sizes in their own tables
-  return db.hasColumn("status_code_id")
+  ## Databases from before 3.0.0 have other tables and dates in local time, and left user_version
+  ## at 0. A new database is at 0 too, but has no tables yet, so there is nothing to upgrade
+  return db.getValue(sql"PRAGMA user_version") == "0" and
+      db.getValue(sql"SELECT 1 FROM sqlite_master WHERE name = 'nginwho'") == "1"
 
 
 proc createTables*(db: DbConn) =
   info("Creating database tables")
 
-  let upgrade = hasOldSchema(db)
+  # IMMEDIATE takes the write lock before looking, so the service and --report
+  # can't both upgrade the same database
+  db.exec(sql"BEGIN IMMEDIATE")
 
-  db.exec(sql"BEGIN TRANSACTION")
+  let upgrade = hasOldSchema(db)
 
   for column in lookupColumns:
     db.exec(sql(fmt"""CREATE TABLE IF NOT EXISTS {column}s
@@ -248,11 +254,12 @@ proc createTables*(db: DbConn) =
 
   # older versions kept status codes and response sizes in their own tables, and v2 dates too.
   # Nearly every log has its own date, so that table and its index were bigger than the
-  # nginwho table itself
+  # nginwho table itself. Those dates are in local time, 'utc' turns them into UTC with the
+  # time zone of this machine
   if upgrade:
     info("Moving dates, status codes and response sizes into the nginwho table, this can take a while on big databases")
     let hasDates = db.hasColumn("date_id")
-    let date = if hasDates: "CAST(strftime('%s', d.date) AS INTEGER)" else: "n.date"
+    let date = if hasDates: "d.date" else: "datetime(n.date, 'unixepoch')"
     let joinDates = if hasDates: "JOIN dates d ON n.date_id = d.id" else: ""
 
     db.exec(sql("CREATE TABLE nginwho_new" & nginwhoTable))
@@ -260,7 +267,8 @@ proc createTables*(db: DbConn) =
     # status or size. CAST makes that 0
     db.exec(sql(fmt"""
       INSERT INTO nginwho_new
-      SELECT n.id, {date}, n.remote_ip_id, n.http_method_id, n.request_uri_id,
+      SELECT n.id, CAST(strftime('%s', {date}, 'utc') AS INTEGER),
+             n.remote_ip_id, n.http_method_id, n.request_uri_id,
              CAST(sc.status_code AS INTEGER), CAST(rs.response_size AS INTEGER),
              n.referrer_id, n.user_agent_id, n.remote_user_id
       FROM nginwho n
@@ -274,6 +282,13 @@ proc createTables*(db: DbConn) =
     db.exec(sql"ALTER TABLE nginwho_new RENAME TO nginwho")
 
   db.exec(sql(trapHitsTable))
+
+  if upgrade:
+    db.exec(sql"""
+      UPDATE trap_hits
+      SET date = CAST(strftime('%s', datetime(date, 'unixepoch'), 'utc') AS INTEGER)""")
+  # saved together with the upgrade, so the dates are never turned into UTC twice
+  db.exec(sql"PRAGMA user_version = 1")
 
   # one row, how far the log was read
   db.exec(sql"CREATE TABLE IF NOT EXISTS last_read (id INTEGER PRIMARY KEY, offset INTEGER NOT NULL, line TEXT NOT NULL)")

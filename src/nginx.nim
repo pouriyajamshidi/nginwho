@@ -1,5 +1,5 @@
-from std/times import parse, format
-from std/strutils import splitWhitespace, replace, endsWith, startsWith, strip,
+from std/times import parse, format, utc
+from std/strutils import splitWhitespace, endsWith, startsWith, strip,
     find, rfind, split, splitLines, toLowerAscii, allCharsInSet, Digits
 from std/uri import parseUri
 from std/os import findExe, fileExists
@@ -22,7 +22,7 @@ type Log* = object
 
 
 const
-  dateFormat* = "yyyy-MM-dd HH:mm:ss" # how dates are saved in the database
+  dateFormat* = "yyyy-MM-dd HH:mm:ss" # how dates are given to the database, in UTC
   readChunkBytes* = 1024 * 1024
 
 
@@ -65,7 +65,9 @@ proc reloadNginx*(): bool =
 
 
 proc convertDateFormat(nginxDate: string): string =
-  parse(nginxDate, "d-MMM-yyyy:HH:mm:ss").format(dateFormat)
+  ## Turns nginx's `[10/Oct/2026:13:55:36 +0200]` into UTC. Local time would have an hour
+  ## that comes twice, and one that is missing, when the clock changes
+  parse(nginxDate, "[d/MMM/yyyy:HH:mm:ss ZZZ]", utc()).format(dateFormat)
 
 
 proc isFromDomain*(referrer, domain: string): bool =
@@ -110,7 +112,7 @@ proc parseLogEntry*(logLine: string, omit: string): Log =
 
   # Nginx 1.24.0 has decided to write weird and incorrect dates
   try:
-    log.date = convertDateFormat(head[3].replace("[", "").replace("/", "-"))
+    log.date = convertDateFormat(head[3] & " " & head[4])
   except ValueError as e:
     error(fmt"Failed parsing log date: {e.msg}")
     return nonDefault

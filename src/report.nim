@@ -130,11 +130,11 @@ proc chooseTimeWindow(current: int): int =
   return choice - 1
 
 
-proc since(window: TimeWindow): string =
-  ## Returns the date the time window starts at, in the same format and local time as the saved logs
+proc since*(window: TimeWindow): string =
+  ## Returns the date the time window starts at, in UTC like the saved dates
   if window.duration == DurationZero:
     return ""
-  return (now() - window.duration).format(dateFormat)
+  return (now() - window.duration).utc.format(dateFormat)
 
 
 proc isSafe(rune: Rune): bool =
