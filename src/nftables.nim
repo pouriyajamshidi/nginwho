@@ -1,7 +1,7 @@
 import std/json
 from std/os import findExe
 from std/strformat import fmt
-from std/strutils import split, rsplit, parseInt, splitLines, splitWhitespace, contains
+from std/strutils import split, rsplit, parseInt, splitLines, splitWhitespace, contains, startsWith
 from std/algorithm import sorted
 from std/logging import info, error, warn
 from std/osproc import execProcess, execCmd
@@ -516,7 +516,9 @@ proc lockDown*(sshPorts, webPorts, quicPorts: seq[int]) =
 
 
 proc parseSshPorts*(ssOutput: string): seq[int] =
-  ## The ports sshd listens on, from the output of `ss -Htlnp`
+  ## The ports sshd listens on, from the output of `ss -Htlnp`.
+  ## Ports only the server itself can reach are left out. Before OpenSSH 9.8, those opened
+  ## for X11 and `ssh -R` show up as sshd too
   for line in ssOutput.splitLines():
     if not line.contains("((\"sshd\","):
       continue
@@ -524,8 +526,11 @@ proc parseSshPorts*(ssOutput: string): seq[int] =
     if fields.len < 4:
       continue
     # 0.0.0.0:22 or [::]:22
+    let address = fields[3]
+    if address.startsWith("127.") or address.startsWith("[::1]"):
+      continue
     try:
-      let port = parseInt(fields[3].rsplit(':', 1)[^1])
+      let port = parseInt(address.rsplit(':', 1)[^1])
       if port notin result:
         result.add(port)
     except ValueError:

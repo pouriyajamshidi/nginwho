@@ -281,6 +281,34 @@ LISTEN 0      4096         *:22          *:* users:(("systemd",pid=1,fd=86))
     # ss without root shows no processes
     check parseSshPorts("LISTEN 0 128 0.0.0.0:22 0.0.0.0:*") == newSeq[int]()
 
+  test "ports sshd only opened for the server itself are not SSH ports":
+    # X11 is on 6010 and `ssh -R` on 9001
+    let forwarded = """
+LISTEN 0      128    127.0.0.1:6010 0.0.0.0:* users:(("sshd",pid=3435,fd=8))
+LISTEN 0      128        [::1]:6010    [::]:* users:(("sshd",pid=3435,fd=7))
+LISTEN 0      128    127.0.0.5:9001 0.0.0.0:* users:(("sshd",pid=3435,fd=5))
+LISTEN 0      128 127.0.0.53%lo:9001 0.0.0.0:* users:(("sshd",pid=3435,fd=6))
+"""
+    let sshd = """
+LISTEN 0      128      0.0.0.0:22   0.0.0.0:* users:(("sshd",pid=3431,fd=3))
+LISTEN 0      128         [::]:22      [::]:* users:(("sshd",pid=3431,fd=4))
+"""
+    check parseSshPorts(forwarded & sshd) == @[22]
+    # systemd holds the real port here. taking 6010 for it would lock the user out
+    let systemd = """
+LISTEN 0      4096         *:22          *:* users:(("systemd",pid=1,fd=86))
+"""
+    check parseSshPorts(forwarded & systemd) == newSeq[int]()
+
+  test "an SSH port on a real address counts, also when it is on localhost too":
+    let ss = """
+LISTEN 0      128    127.0.0.1:22   0.0.0.0:* users:(("sshd",pid=3431,fd=3))
+LISTEN 0      128 192.168.1.127:22  0.0.0.0:* users:(("sshd",pid=3431,fd=4))
+LISTEN 0      128 [fe80::1]%eth0:2222  [::]:* users:(("sshd",pid=3431,fd=5))
+LISTEN 0      128 [2001:db8::1]:2223   [::]:* users:(("sshd",pid=3431,fd=6))
+"""
+    check parseSshPorts(ss) == @[22, 2222, 2223]
+
   test "no lockdown without an SSH port":
     expect NftError:
       lockDown(@[], @[80, 443], @[])

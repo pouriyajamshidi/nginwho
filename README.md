@@ -657,10 +657,10 @@ through every chain, so a port you open in your own `input` chain is still dropp
 working. If your site, or the [built-in server](#serving-your-site-without-nginx), is on other
 ports, list them in `web_ports`.
 
-When `ssh_port` is not set, nginwho uses the ports `sshd` listens on. It can't see them when
-systemd starts SSH through `ssh.socket`, like on newer Ubuntu, so set `ssh_port` there. With no
-SSH port known, nginwho does not lock down at all and logs an error, so a guess never locks
-you out.
+When `ssh_port` is not set, nginwho uses the ports `sshd` listens on, except those only the
+server itself can reach. It can't see them when systemd starts SSH through `ssh.socket`, like
+on newer Ubuntu, so set `ssh_port` there. With no SSH port known, nginwho does not lock down at
+all and logs an error, so a guess never locks you out.
 
 > [!IMPORTANT]
 > A wrong SSH port locks you out. Your open SSH session stays up, since it is a reply to a
