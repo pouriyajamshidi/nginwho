@@ -1,0 +1,9 @@
+# opens a pull request when an action in our workflows has a new version
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: saturday
+      time: "03:00" # UTC

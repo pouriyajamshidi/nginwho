@@ -1,4 +1,5 @@
 tmp
+temp
 
 # compiled test binaries
 tests/*
@@ -7,3 +8,5 @@ tests/*
 nimble.develop
 nimble.paths
 nimbledeps
+.vscode
+.zed

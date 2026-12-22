@@ -2,6 +2,87 @@
 
 All notable changes to **nginwho** are listed here.
 
+## [3.0.0]
+
+### Before you upgrade
+
+- **Upgrade on the server itself, and keep a copy of your database.** The database is upgraded once, on the first start or `--report`. It takes a few seconds, or about half a minute with millions of visits. Saved dates are converted to UTC using the time zone of the machine that does it, and older versions can't read the database after that.
+- **Reading the nginx log is now off by default,** like every other feature. Add `--processNginxLogs`, or `process = true` under `[logs]` in the config file, to keep saving visits.
+- **The database moved** from `/var/log/nginwho.db` to `/var/lib/nginwho/nginwho.db`. If only the old one exists, nginwho keeps using it and asks you to move it.
+- **Unknown flags and values after a space now stop nginwho.** Before, both were quietly ignored, so a typo could leave the firewall open. Write `--omitReferrer=example.com`, not `--omitReferrer example.com`.
+- **Still on a version 1 database?** Convert it with v2.4.1 first. The migration flags are gone.
+
+### Added
+
+- **The trap** (`--trap`). Bots that look for secrets get fake files sent one byte at a time, fake logins, a maze of fake folders, endless answers or a gzip bomb instead of a 404. It works behind nginx or with `--serve`.
+- The trap can also catch bots by their user agent, listed under `[trap.agents]`, and send your own fake files with `files` under `[trap]`.
+- The trap has daily limits on the bombs it sends and the hits it saves, so a flood can't run up your bandwidth or fill your disk.
+- Every trapped request is saved in a new `trap_hits` table: who it was, what they wanted, how long we held them, the credentials they tried and the first 1 KB of what they sent.
+- **A built-in web server** (`--serve`) for static sites, so you don't need nginx. It can serve HTTPS with `--cert` and `--key`, and picks up a renewed certificate without a restart. Behind a CDN, `--showRealIps` makes it log your visitors' IPs.
+- **Lockdown** (`--lockdown`). Closes the server to everything but SSH, your web ports, and what the server needs to work. Set the ports with `--sshPort`, `--webPorts` and `--quicPorts`.
+- **Fastly support** (`--cdn:fastly`), next to Cloudflare. See the README to stop visitors from faking their IP.
+- **A config file** at `/etc/nginwho/nginwho.conf`. Flags win over it, and a mistake in it stops nginwho with an error that says where it is.
+- **Grafana.** The `observability` folder has a dashboard, a Grafana Alloy config and alert ideas. You can try it all on your machine with Docker.
+- Report mode has six trap reports, a top user agents report, and database totals under `t`.
+
+### Changed
+
+#### Firewall
+
+- `--blockUntrustedCidrs` works without `--showRealIps`. It gets the CDN's ranges itself, and tries again after a minute when that fails.
+- It checks its rules every five minutes and puts back what is missing. Before, a firewall reload could leave the server open for up to six hours.
+- It blocks UDP to the web ports too, so HTTP/3 can't be used to get around the CDN.
+- It drops packets before connection tracking, which costs less, and logs at most 10 drops a minute for IPv4 and for IPv6.
+- It creates the `inet filter` table when there is none, and no longer creates an `input` chain.
+- The `nginwho` chain is nginwho's alone. Any other rule in it is removed.
+- An nftables error is logged and no longer stops nginwho.
+
+#### Logs and database
+
+- The database is much smaller. A real one went from 90.7 MB to 54.9 MB. Saving logs is about 35% faster.
+- Dates are saved in UTC, so the hour when the clock changes is no longer missing or there twice. Reports still show local time.
+- `--omitReferrer` only drops referrers from that domain and its subdomains. Before, it also dropped a search like `google.com/search?q=example.com`.
+- Fonts, scripts and styles are only skipped when they were served. A 404 on `/config.js` or a request for `/.env?x=.js` is now saved.
+
+#### Service and build
+
+- `nginwho.service` gives nginwho fewer rights on the system. `systemd-analyze security nginwho` goes from 8.8 to 4.0.
+- `nginwho.service` lets the `adm` group read the log of `--serve`, and lets other users see how big the database is but not read it. Grafana Alloy needs both.
+- nginx is reloaded once after upgrading, as the `etag` in `/etc/nginx/nginwho` is now made from the ranges.
+- Building nginwho needs Nim 2.4.0 or newer. With it, nginwho checks that the HTTPS certificate of the CDN's API is for the right host.
+
+### Removed
+
+- V1 to V2 database migration (`--migrateV1ToV2Db`, `--v1DbPath` and `--v2DbPath`).
+
+### Fixed
+
+#### Firewall and CDN
+
+- `--blockUntrustedCidrs` could block nothing when another table, like `ip filter`, had a chain or Set with the same name.
+- `--blockUntrustedCidrs` could leave the CDN blocked when your own `input` chain had a rule that drops the web ports.
+- `--blockUntrustedCidrs` dropped the server's own traffic to ports 80 and 443, so a `curl` on localhost hung.
+- An empty CDN Set in nftables, or a range or comment added to one by hand, crashed nginwho.
+- The CDN's ranges stopped updating when its API went quiet halfway through an answer.
+- One bad range from the CDN's API could break the nginx config. Ranges are checked first now, and the file is replaced in one go.
+- A failed nginx reload was not tried again until the CDN's ranges changed.
+- `nimble install nginwho` built nginwho without SSL, so it could not get the CDN's ranges.
+
+#### Logs and reports
+
+- One odd log line, like `GET //` or a request with no method, stopped every line read with it from being saved.
+- When the nginx log was rotated, the last lines of the old one were not saved.
+- Log lines that can't be read were counted again on every restart, and a database or read error could make nginwho count the whole log again.
+- A log line with a date that can't be read still counted in the top IP addresses.
+- A space in the request or the referrer put parts of the log line in the wrong fields.
+- The user from the `Authorization` header was never saved.
+- Reports printed some control characters as they were, which a terminal can take as commands. They are shown as `\xNN` now.
+- `--report=false` still started report mode.
+
+#### Service
+
+- `nginwho.service` did not start on a server without nginx.
+
 ## [2.4.1]
 
 ### Fixed
@@ -122,6 +203,7 @@ All notable changes to **nginwho** are listed here.
 
 For older versions, see the git history.
 
+[3.0.0]: https://github.com/pouriyajamshidi/nginwho/compare/v2.4.1...v3.0.0
 [2.4.1]: https://github.com/pouriyajamshidi/nginwho/compare/v2.4.0...v2.4.1
 [2.4.0]: https://github.com/pouriyajamshidi/nginwho/compare/v2.3.1...v2.4.0
 [2.3.1]: https://github.com/pouriyajamshidi/nginwho/compare/v2.3.0...v2.3.1

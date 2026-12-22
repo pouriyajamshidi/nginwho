@@ -1,14 +1,192 @@
-import std/[os, strformat, json]
+import std/json
+from std/os import findExe
+from std/strformat import fmt
+from std/strutils import split, rsplit, parseInt, splitLines, splitWhitespace, contains, startsWith
+from std/algorithm import sorted
+from std/logging import info, error, warn
+from std/osproc import execProcess, execCmd
+from std/net import parseIpAddress, IpAddress, IpAddressFamily
 
-from strutils import split, splitWhitespace, parseInt, join, replace, repeat
-from algorithm import sorted
-from logging import info, error, warn, fatal
-from osproc import execProcess, execCmd
-from net import parseIpAddress, IpAddress, IpAddressFamily
-from types import SetType, IPProtocol, NftSet, NftAttrs
 
-import consts
+type
+  NftError* = object of CatchableError
+    ## nftables could not be read or changed. Only the blocking stops, the rest of nginwho keeps going
 
+  NftSet* = object
+    name*: string # the CDN, its Sets are <name>_IPv4 and <name>_IPv6
+    ipv4*: seq[string] # both checked with validCidrs
+    ipv6*: seq[string]
+    ports*: seq[int] # sorted, only the CDN can reach them over TCP and UDP
+
+
+const
+  getRulesetCmd = "nft -j list ruleset"
+  rulesFile = "/run/nginwho.nft"
+  nginwhoChain = "nginwho"
+  nginwhoHook = "prerouting"
+  # raw, before conntrack (-200), so a dropped packet costs no connection tracking lookup
+  nginwhoPrio = -300
+  inputChain = "input"
+  logPrefixV4 = "NGINWHO_DROPPED_v4 "
+  logPrefixV6 = "NGINWHO_DROPPED_v6 "
+  lockdownChain = "nginwho_input"
+  logPrefixLockdown = "NGINWHO_INPUT_DROPPED "
+
+
+proc ensureNftExists*() =
+  ## Raises OSError when nftables is not installed
+  info("Checking existence of nftables")
+
+  if findExe("nft") == "":
+    raise newException(OSError, "nftables command not found")
+
+
+proc baseChain(name, hook: string, prio: int, policy: string): JsonNode =
+  ## A chain in `inet filter` that packets pass through at `hook`
+  %*{"family": "inet", "table": "filter", "name": name, "type": "filter",
+      "hook": hook, "prio": prio, "policy": policy}
+
+
+proc replaceChain(chain: JsonNode): seq[JsonNode] =
+  ## Returns the commands that make the chain from scratch. A chain's hook and priority can't
+  ## be changed in place, and old rules, like the ones for another CDN, must not stay, so the
+  ## old chain is deleted first. Adding a chain that exists does nothing, so this makes sure
+  ## there is one to delete. nft applies the file at once, so nothing gets through in between
+  info("Creating " & chain["name"].getStr() & " chain")
+
+  let chainId = %* {"family": "inet", "table": "filter", "name": chain["name"]}
+
+  return @[
+    %*{"add": {"chain": chainId}},
+    %*{"flush": {"chain": chainId}},
+    %*{"delete": {"chain": chainId}},
+    %*{"add": {"chain": chain}}
+  ]
+
+
+proc portsMatch(protocol: string, ports: seq[int]): JsonNode =
+  ## Matches `ports` of `protocol`, where "th" is any protocol with ports.
+  ## nft lists a set of one port back as the port alone, so one port is given as it is
+  let right = if ports.len == 1: %ports[0] else: %*{"set": ports}
+  %*{"match": {"op": "==", "left": {"payload": {"protocol": protocol, "field": "dport"}},
+      "right": right}}
+
+
+proc webTraffic(ports: seq[int]): seq[JsonNode] =
+  ## Matches TCP and UDP to `ports`, so HTTP/3 can't get around the CDN either
+  @[
+    %*{"match": {"op": "==", "left": {"meta": {"key": "l4proto"}},
+        "right": {"set": ["tcp", "udp"]}}},
+    portsMatch("th", ports)
+  ]
+
+
+proc fromLoopback(): JsonNode =
+  ## The server talking to itself, like a health check on localhost
+  %*{"match": {"op": "==", "left": {"meta": {"key": "iif"}}, "right": "lo"}}
+
+
+proc limitedLog(prefix: string): seq[JsonNode] =
+  ## Logs at most 10 packets a minute, so a flood can't fill the system log.
+  ## A packet over the limit does not match, so this must be its own rule and never
+  ## part of a drop rule, or the packet would get through
+  @[%*{"limit": {"rate": 10, "burst": 5, "per": "minute"}},
+    %*{"log": {"prefix": prefix}}]
+
+
+proc addRule(chain: string, expr: seq[JsonNode]): JsonNode =
+  %*{"add": {"rule": {"family": "inet", "table": "filter", "chain": chain,
+      "expr": expr}}}
+
+
+proc withoutCounters(expr: JsonNode): JsonNode =
+  ## The rule without its counters, which grow as packets pass
+  result = newJArray()
+  for item in expr:
+    if not item.hasKey("counter"):
+      result.add(item)
+
+
+proc chainIsCurrent(nftOutput: JsonNode, chain: JsonNode, rules: seq[JsonNode]): bool =
+  ## True when the chain is hooked as `chain` says and has only `rules`, in the same order
+  let name = chain["name"].getStr()
+  info(fmt"Checking nftables {name} chain")
+
+  var hooked = false
+  var current, wanted: seq[JsonNode]
+  for node in nftOutput:
+    if node{"chain", "name"}.getStr() == name:
+      hooked = node["chain"]{"hook"} == chain["hook"] and
+          node["chain"]{"prio"} == chain["prio"] and
+          node["chain"]{"policy"} == chain["policy"]
+    elif node{"rule", "chain"}.getStr() == name:
+      current.add(withoutCounters(node["rule"]["expr"]))
+
+  for rule in rules:
+    wanted.add(withoutCounters(rule["add"]["rule"]["expr"]))
+
+  if hooked and current == wanted:
+    info(fmt"{name} chain is up to date")
+    return true
+
+  warn(fmt"{name} chain is missing or not up to date")
+
+
+proc inetFilterOnly(nftOutput: JsonNode): JsonNode =
+  ## The part of the ruleset in `inet filter`. A chain or Set with the same name in
+  ## another table, like an `input` chain in `ip filter`, is not nginwho's
+  result = newJArray()
+  for node in nftOutput:
+    for kind, item in node:
+      let table = if kind == "table": item{"name"} else: item{"table"}
+      if item{"family"}.getStr() == "inet" and table.getStr() == "filter":
+        result.add(node)
+
+
+proc getCurrentRules(): JsonNode =
+  info(fmt"Getting current nftables rules using `{getRulesetCmd}`")
+
+  try:
+    result = parseJson(execProcess(getRulesetCmd)){"nftables"}
+  except CatchableError as e:
+    error(fmt"Failed parsing JSON: {e.msg}")
+
+  # we can't decide which rules to add without the current ones
+  if result.isNil:
+    raise newException(NftError, "Could not get current nftables rules - Are you root?")
+
+
+proc writeRules(rules: JsonNode): bool =
+  info(fmt"Writing nginwho rules to {rulesFile}")
+
+  try:
+    writeFile(rulesFile, rules.pretty())
+    info(fmt"Successfully wrote nginwho rules to {rulesFile}")
+    return true
+  except IOError as e:
+    error(fmt"Failed writing nginwho rules to {rulesFile}: {e.msg}")
+    return false
+
+
+proc applyRules() =
+  info("Applying nftables rules")
+
+  let res = execCmd(fmt"nft -j -f {rulesFile}")
+  if res != 0:
+    # nft prints why just before this
+    raise newException(NftError, fmt"nft could not apply the rules in {rulesFile}")
+  else:
+    info("Successfully applied nftables rules")
+
+
+proc writeRulesAndApply(rules: JsonNode) =
+  # don't apply an old or unknown rules file if writing failed
+  if writeRules(rules):
+    applyRules()
+
+
+proc setNameV4(nftSet: NftSet): string = nftSet.name & "_IPv4"
+proc setNameV6(nftSet: NftSet): string = nftSet.name & "_IPv6"
 
 
 proc withMask(cidr: string): string =
@@ -32,168 +210,37 @@ proc withMask(cidr: string): string =
     let prefixLen = parseInt(parts[1])
     if prefixLen < 0 or prefixLen > maxLen:
       return ""
+    # not the text as sent, parseInt reads "2_4" as 24 but nginx refuses it
+    return fmt"{parts[0]}/{prefixLen}"
   except ValueError:
     return ""
 
-  return cidr
 
-
-proc validCidrs(cidrs: JsonNode): seq[string] =
-  ## Returns the CIDRs with a prefix length and skips the invalid ones
-  for cidr in cidrs:
+proc validCidrs*(cidrs: JsonNode, family: IpAddressFamily): seq[string] =
+  ## Returns the CIDRs of `family` with a prefix length and skips the rest.
+  ## Empty when `cidrs` is missing or not a list
+  for cidr in cidrs.getElems():
     let withPrefix = withMask(cidr.getStr())
-    if withPrefix == "":
+    # one IPv6 range in an IPv4 Set, or the other way round, makes nft refuse all the rules
+    if withPrefix == "" or (':' in withPrefix) != (family == IpAddressFamily.IPv6):
       warn(fmt"Skipping invalid CIDR: {cidr}")
       continue
     result.add(withPrefix)
 
 
-proc applyRules(fileName: string = NFT_CIDR_RULES_FILE) =
-  info("Applying nftables rules")
-
-  let res: int = execCmd(fmt"nft -j -f {filename}")
-  if res != 0:
-    error("Failed applying nftables rules - Are you root?")
-    quit(1)
-  else:
-    info("Successfully applied nftables rules")
-
-
-proc writeRules(fileName: string = NFT_CIDR_RULES_FILE, rules: JsonNode): bool =
-  info(fmt"Writing nginwho rules to {fileName}")
-
-  try:
-    writeFile(fileName, rules.pretty())
-    info(fmt"Successfully wrote nginwho rules to {fileName}")
-    return true
-  except Exception as e:
-    error(fmt"Failed writing nginwho rules to {fileName}: {e.msg}")
-    return false
-
-
-proc createNginwhoChain(name: string = "nginwho"): JsonNode =
-  info("Creating nginwho chain")
-
-  return %* {
-    "add": {
-      "chain": {
-        "family": "inet",
-        "table": "filter",
-        "name": name,
-        "handle": 1,
-        "type": "filter",
-        "hook": "prerouting",
-        "prio": -10,
-        "policy": "accept"
-    }
-  }
-  }
-
-
-proc createNginwhoIPPolicy(protocol: IPProtocol, setName: string, logPrefix: string): JsonNode =
-  info(fmt"Creating nginwho {protocol} policy for Set {setName}")
-
-  return %* {
-    "add": {
-      "rule": {
-        "family": "inet",
-        "table": "filter",
-        "chain": "nginwho",
-        "handle": 3,
-        "expr": [
-          {
-            "match": {
-              "op": "!=",
-              "left": {"payload": {"protocol": protocol, "field": "saddr"}},
-              "right": fmt"@{setName}"
-            }
-          },
-          {
-            "match": {
-              "op": "==",
-              "left": {"payload": {"protocol": "tcp", "field": "dport"}},
-              "right": {"set": [80, 443]}
-            }
-          },
-          {"counter": {"packets": 0, "bytes": 0}},
-          {"log": {"prefix": logPrefix}},
-          {"drop": newJNull()}
-        ]
-      }
-    }
-  }
-
-
-proc createInputChain(name: string = "input"): JsonNode =
-  info("Creating input chain")
-
-  return %* {
-    "add": {
-      "chain": {
-        "family": "inet",
-        "table": "filter",
-        "name": name,
-        "handle": 1,
-        "type": "filter",
-        "hook": "input",
-        "prio": 0,
-        "policy": "accept"
-    }
-  }
-  }
-
-
-proc createInputChainPolicy(): JsonNode =
-  info("Creating input chain policy")
-
-  return %* {
-    "add": {
-      "rule": {
-        "family": "inet",
-        "table": "filter",
-        "chain": "input",
-        "handle": 2,
-        "expr": [
-          {
-            "match": {
-              "op": "==",
-              "left": {"payload": {"protocol": "tcp", "field": "dport"}},
-              "right": {"set": [80, 443]}
-            }
-          },
-          {"counter": {"packets": 0, "bytes": 0}},
-          {"accept": newJNull()}
-        ]
-      }
-    }
-  }
-
-
-proc createSet(cidrs: JsonNode, setName: string, setType: SetType): seq[JsonNode] =
+proc createSet(cidrs: seq[string], setName, setType: string): seq[JsonNode] =
   ## Returns the commands that create the Set or replace the elements of an existing one.
+  ## `setType` is "ipv4_addr" or "ipv6_addr", as nft names them.
   ## Adding to an existing Set keeps its old elements, so it is flushed first
   info(fmt"Creating {setType} Set")
 
   let setId = %* {"family": "inet", "table": "filter", "name": setName}
 
-  var ipSet: JsonNode = %* {
-    "add": {
-      "set": {
-        "family": "inet",
-        "name": setName,
-        "table": "filter",
-        "type": setType,
-        "handle": 50,
-        "flags": [
-            "interval"
-    ],
-    "elem": []
-  }
-    }
-  }
+  var ipSet = %*{"add": {"set": {"family": "inet", "table": "filter",
+      "name": setName, "type": setType, "flags": ["interval"], "elem": []}}}
 
-  for cidr in validCidrs(cidrs):
-    let ipAndPrefixLen: seq[string] = cidr.split("/")
+  for cidr in cidrs:
+    let ipAndPrefixLen = cidr.split("/")
 
     ipSet["add"]["set"]["elem"].add(%*{
       "prefix": {
@@ -211,149 +258,90 @@ proc createSet(cidrs: JsonNode, setName: string, setType: SetType): seq[JsonNode
   return @[emptySet, %*{"flush": {"set": setId}}, ipSet]
 
 
-proc createRules*(nftSet: NftSet, nftAttrs: NftAttrs): JsonNode =
-  info(fmt"Creating nftables rules")
+proc createNginwhoIPPolicy(protocol, setName, logPrefix: string,
+    ports: seq[int]): seq[JsonNode] =
+  ## A rule that logs and a rule that drops web traffic from outside the Set.
+  ## `protocol` is "ip" or "ip6", as nft names them.
+  ## The port comes first, so traffic to other ports, like SSH, skips the Set lookup
+  let notFromCdn = webTraffic(ports) & @[
+    %*{"match": {"op": "!=", "left": {"payload": {"protocol": protocol, "field": "saddr"}},
+        "right": fmt"@{setName}"}}
+  ]
 
-  var rules: JsonNode = %* {"nftables": []}
+  return @[
+    addRule(nginwhoChain, notFromCdn & limitedLog(logPrefix)),
+    addRule(nginwhoChain, notFromCdn & @[%*{"counter": {"packets": 0, "bytes": 0}},
+        %*{"drop": nil}])
+  ]
 
-  if nftAttrs.withCloudflareV4Set:
-    for command in createSet(nftSet.ipv4, NFT_SET_NAME_CF_IPv4, SetType.IPv4):
-      rules[NFT_KEY_NAME].add(command)
 
-  if nftAttrs.withCloudflareV6Set:
-    for command in createSet(nftSet.ipv6, NFT_SET_NAME_CF_IPv6, SetType.IPv6):
-      rules[NFT_KEY_NAME].add(command)
+proc nginwhoBaseChain(): JsonNode =
+  baseChain(nginwhoChain, nginwhoHook, nginwhoPrio, "accept")
 
-  if nftAttrs.withNginwhoChain:
-    rules[NFT_KEY_NAME].add(createNginwhoChain())
 
-  if nftAttrs.withNginwhoIPv4Policy:
-    rules[NFT_KEY_NAME].add(createNginwhoIPPolicy(IPProtocol.IPv4,
-        NFT_SET_NAME_CF_IPv4, NFT_LOG_PREFIXV4))
+proc nginwhoRules(nftSet: NftSet): seq[JsonNode] =
+  # the server's own traffic does not come through the CDN
+  @[addRule(nginwhoChain, @[fromLoopback(), %*{"accept": nil}])] &
+    createNginwhoIPPolicy("ip", nftSet.setNameV4, logPrefixV4, nftSet.ports) &
+    createNginwhoIPPolicy("ip6", nftSet.setNameV6, logPrefixV6, nftSet.ports)
 
-  if nftAttrs.withNginwhoIPv6Policy:
-    rules[NFT_KEY_NAME].add(createNginwhoIPPolicy(IPProtocol.IPv6,
-        NFT_SET_NAME_CF_IPv6, NFT_LOG_PREFIXV6))
 
-  if nftAttrs.withInputChain:
-    rules[NFT_KEY_NAME].add(createInputChain())
+proc createInputChainPolicy(ports: seq[int]): JsonNode =
+  info("Creating input chain policy")
 
-  if nftAttrs.withInputPolicy:
-    rules[NFT_KEY_NAME].add(createInputChainPolicy())
+  return addRule(inputChain, webTraffic(ports) & @[%*{"counter": {"packets": 0, "bytes": 0}},
+      %*{"accept": nil}])
 
-  info(fmt"Successfully created nftables rules")
+
+proc createRules(nftSet: NftSet, withInputPolicy: bool): JsonNode =
+  ## Everything nginwho needs. Its own Sets and chain are replaced when they exist
+  info("Creating nftables rules")
+
+  # adding a table that exists does nothing, so this makes `inet filter` only when there is none
+  var rules = %* {"nftables": [{"add": {"table": {"family": "inet", "name": "filter"}}}]}
+
+  for command in createSet(nftSet.ipv4, nftSet.setNameV4, "ipv4_addr") &
+      createSet(nftSet.ipv6, nftSet.setNameV6, "ipv6_addr") &
+      replaceChain(nginwhoBaseChain()) & nginwhoRules(nftSet):
+    rules["nftables"].add(command)
+
+  if withInputPolicy:
+    rules["nftables"].add(createInputChainPolicy(nftSet.ports))
+
+  info("Successfully created nftables rules")
 
   return rules
 
 
-proc inputChainHasPolicy(nftOutput: JsonNode): bool =
-  info("Checking nftables input chain for existing policy")
-
-  for element in 0..nftOutput.len() - 1:
-    if not nftOutput[element].contains("rule"):
-      continue
-
-    let chainName = nftOutput[element]["rule"]["chain"].getStr()
-    if chainName != NFT_CHAIN_INPUT_NAME:
-      continue
-
-    let expression = nftOutput[element]["rule"]["expr"]
-    if expression.len() < 3:
-      continue
-
-    try:
-      let rightNode = expression[0]["match"]["right"]
-      if rightNode.kind == JObject and rightNode.contains("set"):
-        let service = expression[0]["match"]["right"]["set"].getElems()
-        if service.len() == 2 and
-          service[0].getInt() == 80 and
-          service[1].getInt() == 443:
-          info("input chain already has the required policy")
-          return true
-    except:
-      continue
-
-  warn(fmt"{NFT_CHAIN_INPUT_NAME} chain does not have the required policy")
-
-
-proc inputChainExists(nftOutput: JsonNode): bool =
-  info("Checking nftables input chain existence")
-
-  for element in 0..nftOutput.len() - 1:
-    if nftOutput[element].contains("chain"):
-      if nftOutput[element]["chain"]["name"].getStr() == NFT_CHAIN_INPUT_NAME:
-        info(fmt"Found nftables {NFT_CHAIN_INPUT_NAME} chain")
-        return true
-
-  warn(fmt"{NFT_CHAIN_INPUT_NAME} does not exist")
-
-
-proc nginwhoChainHasPolicy(nftOutput: JsonNode, setName: string): bool =
-  info(fmt"Checking nftables nginwho chain for existing policy on Set `{setName}`")
-
-  for element in 0..nftOutput.len() - 1:
-    if not nftOutput[element].contains("rule"):
-      continue
-
-    let chainName = nftOutput[element]["rule"]["chain"].getStr()
-    if chainName != NFT_CHAIN_NGINWHO_NAME:
-      continue
-
-    let expression = nftOutput[element]["rule"]["expr"]
-    if expression.len() < 4:
-      continue
-
-    try:
-      let destination = expression[0]["match"]["right"].getStr()
-      let service = expression[1]["match"]["right"]["set"].getElems()
-
-      if destination == fmt"@{setName}" and
-        service.len() == 2 and
-        service[0].getInt() == 80 and
-        service[1].getInt() == 443:
-        info(fmt"nginwho chain already has the required policy for Set {setName}")
-        return true
-    except:
-      continue
-
-  warn(fmt"{NFT_CHAIN_NGINWHO_NAME} chain does not have the required policy for Set {setName}")
-
-
-proc nginwhoChainExists(nftOutput: JsonNode): bool =
-  info("Checking nftables nginwho chain existence")
-
-  for element in 0..nftOutput.len() - 1:
-    if nftOutput[element].contains("chain"):
-      if nftOutput[element]["chain"]["name"].getStr() == NFT_CHAIN_NGINWHO_NAME:
-        info(fmt"Found nftables {NFT_CHAIN_NGINWHO_NAME} chain")
-        return true
-
-  warn(fmt"Chain {NFT_CHAIN_NGINWHO_NAME} does not exist")
-
-
-proc setChanged(nftOutput: JsonNode, newCidrs: JsonNode,
+proc setChanged(nftOutput: JsonNode, newCidrs: seq[string],
     setName: string): bool =
   info(fmt"Checking nftables {setName} Set for changes")
 
+  var exists = false
   var currentSets = newSeq[string]()
 
-  for element in 0..nftOutput.len() - 1:
-    if not nftOutput[element].contains("set"):
-      continue
-    if nftOutput[element]["set"]["name"].getStr() == setName:
-      for elem in nftOutput[element]["set"]["elem"]:
+  for node in nftOutput:
+    if node{"set", "name"}.getStr() == setName:
+      exists = true
+      # an empty Set has no elem at all
+      for elem in node["set"]{"elem"}.getElems():
         # nft lists single addresses like 1.2.3.4/32 as a plain string
         if elem.kind == JString:
           currentSets.add(withMask(elem.getStr()))
-          continue
-        let address = elem["prefix"]["addr"].getStr()
-        let length = elem["prefix"]["len"].getInt()
-        let addressAndLen = fmt"{address}/{length}"
-        currentSets.add(addressAndLen)
+        elif elem.hasKey("prefix"):
+          let address = elem["prefix"]["addr"].getStr()
+          let length = elem["prefix"]["len"].getInt()
+          currentSets.add(fmt"{address}/{length}")
+        else:
+          # added by hand, like 1.2.3.4-1.2.3.9 or an address with a comment.
+          # It is never one of `newCidrs`, so the Set counts as changed
+          currentSets.add($elem)
 
-  let wantedSets = validCidrs(newCidrs)
+  if not exists:
+    warn(fmt"Set {setName} does not exist")
+    return true
 
-  if sorted(currentSets) == sorted(wantedSets):
+  if sorted(currentSets) == sorted(newCidrs):
     info(fmt"Set {setName} Set has not changed")
     return false
 
@@ -361,166 +349,162 @@ proc setChanged(nftOutput: JsonNode, newCidrs: JsonNode,
   return true
 
 
-proc setExists(nftOutput: JsonNode, setName: string): bool =
-  info(fmt"Checking nftables {setName} Set existence")
+proc inputChainExists(nftOutput: JsonNode): bool =
+  info("Checking nftables input chain existence")
 
-  for element in 0..nftOutput.len() - 1:
-    if nftOutput[element].contains("set"):
-      if nftOutput[element]["set"]["family"].getStr() == "inet" and
-      nftOutput[element]["set"]["name"].getStr() == setName:
-        info(fmt"Found nftables {setName} Set")
-        return true
-
-  warn(fmt"Set {setName} does not exist")
-
-
-proc createNftSetsFrom*(fileName: string = NGINX_CIDR_FILE): NftSet =
-  info(fmt"Fetching NFT Sets from {fileName}")
-
-  if not fileExists(fileName):
-    error(fmt"{fileName} does not exist")
-    quit(1)
-
-  var ipv4Cidrs: seq[string] = @[]
-  var ipv6Cidrs: seq[string] = @[]
-
-  for line in lines(fileName):
-    if line.len() == 0:
-      continue
-
-    let splitLine = line.splitWhitespace()
-    if splitLine.len() != 2 or splitLine[0] != NGINX_SET_REAL_IP_FROM:
-      continue
-
-    let cidr = withMask(splitLine[1].replace(";", ""))
-    if cidr == "":
-      warn(fmt"Skipping invalid CIDR in {fileName}: {splitLine[1]}")
-      continue
-
-    if parseIpAddress(cidr.split("/")[0]).family == IpAddressFamily.IPv4:
-      ipv4Cidrs.add(cidr)
-    else:
-      ipv6Cidrs.add(cidr)
-
-  return NftSet(ipv4: %*ipv4Cidrs, ipv6: %*ipv6Cidrs)
-
-
-proc inetFilterExists*(nftOutput: JsonNode): bool =
-  info("Checking nftables `inet filter` table existence")
-
-  try:
-    for idx in 0..nftOutput.len() - 1:
-      if nftOutput[idx].contains("table"):
-        let tableFamily: string = nftOutput[idx]["table"]["family"].getStr()
-        # if tableFamily notin ["inet", "ip"]:
-        if tableFamily != "inet":
-          continue
-        info(fmt"Found table inet filter family: `{tableFamily}`")
-        return true
-  except Exception as e:
-    error(fmt"Failed checking `inet` table existence: {e.msg}")
-
-
-proc getCurrentRules(): JsonNode =
-  info(fmt"Getting current nftables rules using `{NFT_GET_RULESET_CMD}`")
-
-  try:
-    result = parseJson(execProcess(NFT_GET_RULESET_CMD)){NFT_KEY_NAME}
-  except Exception as e:
-    error(fmt"Failed parsing JSON: {e.msg}")
-
-  # we can't decide which rules to add without the current ones
-  if result.isNil:
-    error("Could not get current nftables rules - Are you root?")
-    quit(1)
-
-
-proc writeRulesAndApply(rules: JsonNode) =
-  # don't apply an old or unknown rules file if writing failed
-  if writeRules(rules = rules):
-    applyRules()
-
-
-proc ensureNftExists*() =
-  info("Checking existence of nftables")
-
-  let result: string = findExe("nft")
-
-  if result == "":
-    fatal("nftables command not found")
-    quit(1)
-
-
-proc changesRequired(nftAttrs: NftAttrs): bool =
-  info("Checking if there are any nftables changes required")
-
-  for _, value in nftAttrs.fieldPairs():
-    if value == true:
-      info("nftables requires changes")
+  for node in nftOutput:
+    if node{"chain", "name"}.getStr() == inputChain:
+      info(fmt"Found nftables {inputChain} chain")
       return true
+
+  info(fmt"There is no {inputChain} chain, so it needs no rule")
+
+
+proc inputChainHasPolicy(nftOutput: JsonNode, ports: seq[int]): bool =
+  ## Any rule in the input chain that accepts `ports` counts, like
+  ## `tcp dport { 80, 443 } accept` from older versions or the user's own
+  info("Checking nftables input chain for existing policy")
+
+  let wanted = portsMatch("th", ports)["match"]["right"]
+  for node in nftOutput:
+    if node{"rule", "chain"}.getStr() != inputChain:
+      continue
+    # a rule for the same ports can also drop or only count
+    if %*{"accept": nil} notin node["rule"]["expr"]:
+      continue
+
+    for item in node["rule"]["expr"]:
+      # {} gives nil instead of raising when a rule has another shape
+      if item{"match", "right"} == wanted:
+        info("input chain already has the required policy")
+        return true
+
+  warn(fmt"{inputChain} chain does not have the required policy")
+
+
+proc requiredRules*(nftOutput: JsonNode, nftSet: NftSet): JsonNode =
+  ## Compares the current ruleset with what nginwho needs. Returns all of nginwho's rules
+  ## when anything differs, as nft applies them at once, and nil when nothing does
+  let nftOutput = inetFilterOnly(nftOutput)
+  let v4Changed = setChanged(nftOutput, nftSet.ipv4, nftSet.setNameV4)
+  let v6Changed = setChanged(nftOutput, nftSet.ipv6, nftSet.setNameV6)
+  let chainChanged = not chainIsCurrent(nftOutput, nginwhoBaseChain(), nginwhoRules(nftSet))
+  # only the user's own input chain can drop the CDN's traffic. It is never replaced, so the
+  # rule is only added when it is not there, or it would be there twice
+  let withInputPolicy = inputChainExists(nftOutput) and
+      not inputChainHasPolicy(nftOutput, nftSet.ports)
+
+  if v4Changed or v6Changed or chainChanged or withInputPolicy:
+    info("nftables requires changes")
+    return createRules(nftSet, withInputPolicy)
 
   info("No changes to nftables are required")
 
-  return false
-
-
-proc requiredChanges*(nftOutput: JsonNode, nftSet: NftSet): NftAttrs =
-  ## Compares the current ruleset with what nginwho needs and returns the missing parts
-  var nftAttrs: NftAttrs
-
-  if setExists(nftOutput, NFT_SET_NAME_CF_IPv4):
-    nftAttrs.withCloudflareV4Set = if setChanged(nftOutput, nftSet.ipv4,
-        NFT_SET_NAME_CF_IPv4): true else: false
-  else:
-    nftAttrs.withCloudflareV4Set = true
-
-  if setExists(nftOutput, NFT_SET_NAME_CF_IPv6):
-    nftAttrs.withCloudflareV6Set = if setChanged(nftOutput, nftSet.ipv6,
-        NFT_SET_NAME_CF_IPv6): true else: false
-  else:
-    nftAttrs.withCloudflareV6Set = true
-
-  nftAttrs.withNginwhoChain = if nginwhoChainExists(nftOutput): false else: true
-  nftAttrs.withNginwhoIPv4Policy = if nginwhoChainHasPolicy(nftOutput,
-      NFT_SET_NAME_CF_IPv4): false else: true
-  nftAttrs.withNginwhoIPv6Policy = if nginwhoChainHasPolicy(nftOutput,
-      NFT_SET_NAME_CF_IPv6): false else: true
-
-  nftAttrs.withInputChain = if inputChainExists(nftOutput): false else: true
-  nftAttrs.withInputPolicy = if inputChainHasPolicy(nftOutput): false else: true
-
-  return nftAttrs
-
-
-proc runPrechecks(nftSet: NftSet): NftAttrs =
-  info("Running nftables pre-checks")
-
-  let nftOutput: JsonNode = getCurrentRules()
-
-  if not inetFilterExists(nftOutput):
-    error("nftables `inet` filter not found")
-    info("Please create one manually using this sample:\n\n",
-        fmt"{NFT_SAMPLE_POLICY}")
-    quit(1)
-
-  return requiredChanges(nftOutput, nftSet)
-
 
 proc acceptOnly*(nftSet: NftSet) =
-  info(fmt"Using `{NFT_GET_RULESET_CMD}` to construct nftables rules ")
+  ## Raises NftError when the rules can't be checked or applied
+  info(fmt"Using `{getRulesetCmd}` to construct nftables rules ")
 
-  if nftSet.ipv4.len() == 0 and nftSet.ipv6.len() == 0:
-    warn("Received empty NFT Sets")
+  # an empty set is an error in nft
+  if nftSet.ports.len == 0:
+    warn("No web ports to block, web_ports and quic_ports are both empty")
     return
 
-  let nftAttrs: NftAttrs = runPrechecks(nftSet)
-
-  if changesRequired(nftAttrs):
-    let rules: JsonNode = createRules(nftSet, nftAttrs)
+  let rules = requiredRules(getCurrentRules(), nftSet)
+  if not rules.isNil:
     writeRulesAndApply(rules)
 
 
-proc acceptOnly*(path: string) =
-  info(fmt"Using {path} to construct nftables rules ")
+proc lockdownBaseChain(): JsonNode = baseChain(lockdownChain, "input", 0, "drop")
 
-  acceptOnly(createNftSetsFrom(path))
+
+proc lockdownRules(sshPorts, webPorts, quicPorts: seq[int]): seq[JsonNode] =
+  ## What a web server lets in. The rest is logged and dropped
+  let accept = %*{"accept": nil}
+
+  result = @[
+    addRule(lockdownChain, @[fromLoopback(), accept]),
+    # replies to connections the server made, like DNS lookups and updates
+    addRule(lockdownChain, @[%*{"match": {"op": "in", "left": {"ct": {"key": "state"}},
+        "right": ["established", "related"]}}, accept]),
+    # IPv6 can't find the router or its neighbours without these. ICMP errors about a
+    # connection are let in as related. in the order nft lists them
+    addRule(lockdownChain, @[%*{"match": {"op": "==",
+        "left": {"payload": {"protocol": "icmpv6", "field": "type"}},
+        "right": {"set": ["nd-router-advert", "nd-neighbor-solicit",
+            "nd-neighbor-advert"]}}},
+        accept]),
+    # DHCPv6 answers from another address than it was asked on, so it is not seen as a reply
+    addRule(lockdownChain, @[
+      %*{"match": {"op": "==", "left": {"meta": {"key": "nfproto"}}, "right": "ipv6"}},
+      %*{"match": {"op": "==", "left": {"payload": {"protocol": "udp", "field": "dport"}},
+          "right": 546}},
+      accept])
+  ]
+
+  for port in sshPorts:
+    result.add(addRule(lockdownChain, @[%*{"match": {"op": "==",
+        "left": {"payload": {"protocol": "tcp", "field": "dport"}},
+        "right": port}}, accept]))
+
+  # an empty set is an error in nft
+  if webPorts.len > 0:
+    result.add(addRule(lockdownChain, @[portsMatch("tcp", webPorts), accept]))
+  # HTTP/3 runs over UDP. only opened when asked for, as most sites don't use it
+  if quicPorts.len > 0:
+    result.add(addRule(lockdownChain, @[portsMatch("udp", quicPorts), accept]))
+  result.add(addRule(lockdownChain, @[%*{"counter": {"packets": 0, "bytes": 0}}] &
+      limitedLog(logPrefixLockdown)))
+
+
+proc createLockdown*(sshPorts, webPorts, quicPorts: seq[int]): JsonNode =
+  result = %* {"nftables": [{"add": {"table": {"family": "inet", "name": "filter"}}}]}
+  for command in replaceChain(lockdownBaseChain()) &
+      lockdownRules(sshPorts, webPorts, quicPorts):
+    result["nftables"].add(command)
+
+
+proc lockdownIsCurrent*(nftOutput: JsonNode, sshPorts, webPorts, quicPorts: seq[int]): bool =
+  chainIsCurrent(inetFilterOnly(nftOutput), lockdownBaseChain(),
+      lockdownRules(sshPorts, webPorts, quicPorts))
+
+
+proc lockDown*(sshPorts, webPorts, quicPorts: seq[int]) =
+  ## Drops everything coming in but SSH on `sshPorts`, TCP on `webPorts`, UDP on `quicPorts`
+  ## and what a server needs.
+  ## Raises NftError when the rules can't be checked or applied, or when no SSH port is given
+  if sshPorts.len == 0:
+    # a wrong guess would lock the user out of their own server
+    raise newException(NftError, "Not locking down, the SSH port is not known. " &
+        "Set ssh_port under [firewall] or --sshPort")
+
+  if not lockdownIsCurrent(getCurrentRules(), sshPorts, webPorts, quicPorts):
+    writeRulesAndApply(createLockdown(sshPorts, webPorts, quicPorts))
+
+
+proc parseSshPorts*(ssOutput: string): seq[int] =
+  ## The ports sshd listens on, from the output of `ss -Htlnp`.
+  ## Ports only the server itself can reach are left out. Before OpenSSH 9.8, those opened
+  ## for X11 and `ssh -R` show up as sshd too
+  for line in ssOutput.splitLines():
+    if not line.contains("((\"sshd\","):
+      continue
+    let fields = line.splitWhitespace()
+    if fields.len < 4:
+      continue
+    # 0.0.0.0:22 or [::]:22
+    let address = fields[3]
+    if address.startsWith("127.") or address.startsWith("[::1]"):
+      continue
+    try:
+      let port = parseInt(address.rsplit(':', 1)[^1])
+      if port notin result:
+        result.add(port)
+    except ValueError:
+      discard
+
+
+proc findSshPorts*(): seq[int] =
+  ## Empty when sshd is not running, not found, or started by systemd's ssh.socket
+  info("Looking for the ports sshd listens on")
+  parseSshPorts(execProcess("ss -Htlnp"))
