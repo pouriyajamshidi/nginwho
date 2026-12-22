@@ -158,13 +158,9 @@ proc isFile(path: string): bool =
   except OSError: false
 
 
-proc badPath(path: string): bool =
-  ## Tries to leave the root
-  "/../" in path & "/"
-
-
 proc hidden(path: string): bool =
-  ## Dot files like .git and .env are never served, only .well-known for things like certificates
+  ## Dot files like .git and .env are never served, only .well-known for things like certificates.
+  ## `..` starts with a dot too, so this also keeps a path from leaving the root
   for part in path.split('/'):
     if part.startsWith(".") and part != ".well-known":
       return true
@@ -173,8 +169,8 @@ proc hidden(path: string): bool =
 proc resolve(root, urlPath: string): string =
   ## Same as try_files $uri $uri/ =404. Returns the file to send,
   ## "/" when a directory is asked for without the trailing slash and "" when nothing is found.
-  ## A bad path finds nothing, or the trap would tell which files exist outside the root
-  if badPath(urlPath) or hidden(urlPath):
+  ## A hidden path finds nothing, or the trap would tell which files exist outside the root
+  if hidden(urlPath):
     return ""
   let path = root / urlPath
   if isFile(path) and not urlPath.endsWith("/"):
@@ -187,6 +183,11 @@ proc resolve(root, urlPath: string): string =
         return path / "index.html"
   except OSError:
     discard
+
+
+proc badPath(path: string): bool =
+  ## Tries to leave the root
+  "/../" in path & "/"
 
 
 proc respond(client: AsyncSocket, req: Request, root, file: string,
