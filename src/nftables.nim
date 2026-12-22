@@ -23,7 +23,6 @@ type
     withV4Set*: bool
     withV6Set*: bool
     withNginwhoChain*: bool
-    withInputChain*: bool
     withInputPolicy*: bool
 
 
@@ -294,12 +293,6 @@ proc nginwhoRules(nftSet: NftSet): seq[JsonNode] =
     createNginwhoIPPolicy("ip6", nftSet.setNameV6, logPrefixV6, nftSet.ports)
 
 
-proc createInputChain(): JsonNode =
-  info("Creating input chain")
-
-  return %*{"add": {"chain": baseChain(inputChain, "input", 0, "accept")}}
-
-
 proc createInputChainPolicy(ports: seq[int]): JsonNode =
   info("Creating input chain policy")
 
@@ -324,9 +317,6 @@ proc createRules*(nftSet: NftSet, nftAttrs: NftAttrs): JsonNode =
   if nftAttrs.withNginwhoChain:
     for command in replaceChain(nginwhoBaseChain()) & nginwhoRules(nftSet):
       rules["nftables"].add(command)
-
-  if nftAttrs.withInputChain:
-    rules["nftables"].add(createInputChain())
 
   if nftAttrs.withInputPolicy:
     rules["nftables"].add(createInputChainPolicy(nftSet.ports))
@@ -377,7 +367,7 @@ proc inputChainExists(nftOutput: JsonNode): bool =
       info(fmt"Found nftables {inputChain} chain")
       return true
 
-  warn(fmt"{inputChain} does not exist")
+  info(fmt"There is no {inputChain} chain, so it needs no rule")
 
 
 proc inputChainHasPolicy(nftOutput: JsonNode, ports: seq[int]): bool =
@@ -407,8 +397,8 @@ proc requiredChanges*(nftOutput: JsonNode, nftSet: NftSet): NftAttrs =
     withV6Set: setChanged(nftOutput, nftSet.ipv6, nftSet.setNameV6),
     withNginwhoChain: not chainIsCurrent(nftOutput, nginwhoBaseChain(),
         nginwhoRules(nftSet)),
-    withInputChain: not inputChainExists(nftOutput),
-    withInputPolicy: not inputChainHasPolicy(nftOutput, nftSet.ports),
+    # only the user's own input chain can drop the CDN's traffic
+    withInputPolicy: inputChainExists(nftOutput) and not inputChainHasPolicy(nftOutput, nftSet.ports),
   )
 
 

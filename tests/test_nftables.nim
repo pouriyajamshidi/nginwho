@@ -6,9 +6,9 @@ from std/net import IpAddressFamily
 from nftables import NftSet, NftAttrs, NftError, createRules, requiredChanges,
     validCidrs, createLockdown, lockdownIsCurrent, parseSshPorts, lockDown
 
+# on a machine without an input chain
 const allChanges = NftAttrs(withV4Set: true, withV6Set: true,
-    withNginwhoChain: true,
-    withInputChain: true, withInputPolicy: true)
+    withNginwhoChain: true)
 
 let tempDir = getTempDir() / "nginwho_test_nftables"
 createDir(tempDir)
@@ -86,6 +86,9 @@ suite "nftables":
     else:
       let ruleset = applyInNamespace(@[createRules(cidrs, allChanges)])
       check requiredChanges(ruleset, cidrs) == NftAttrs()
+      # an input chain of our own would accept everything, so it is not made
+      for node in ruleset:
+        check node{"chain", "name"}.getStr() != "input"
 
   test "changed Cloudflare CIDRs only update the sets":
     if not canRunNft():
@@ -176,7 +179,7 @@ suite "nftables":
     else:
       let setup = "nft add table ip filter && " &
           "nft 'add chain ip filter input { type filter hook input priority filter; policy accept; }' && " &
-          "nft add rule ip filter input tcp dport '{ 80, 443 }' counter accept && " &
+          "nft add rule ip filter input tcp dport 22 accept && " &
           "nft add table inet other && nft add chain inet other nginwho && " &
           "nft 'add set inet other Cloudflare_IPv4 { type ipv4_addr; flags interval; }'"
       let before = applyInNamespace(@[], setup)
@@ -184,6 +187,12 @@ suite "nftables":
 
       let after = applyInNamespace(@[createRules(cidrs, allChanges)], setup)
       check requiredChanges(after, cidrs) == NftAttrs()
+
+      # with an input chain of the user too, the web rule in the other table does not count
+      let withInput = setup & " && nft add rule ip filter input tcp dport '{ 80, 443 }' accept && " &
+          "nft add table inet filter && " &
+          "nft 'add chain inet filter input { type filter hook input priority filter; policy drop; }'"
+      check requiredChanges(applyInNamespace(@[], withInput), cidrs).withInputPolicy
 
   test "an empty Set is filled instead of crashing the check":
     if not canRunNft():
@@ -206,7 +215,7 @@ suite "nftables":
           "nft add rule inet filter input tcp dport 22 accept"
       let before = applyInNamespace(@[], setup)
       var expected = allChanges
-      expected.withInputChain = false
+      expected.withInputPolicy = true
       check requiredChanges(before, cidrs) == expected
 
       let after = applyInNamespace(@[createRules(cidrs, expected)], setup)
@@ -259,14 +268,18 @@ suite "nftables":
     else:
       var others = cidrs
       others.ports = @[443, 8080]
-      var ruleset = applyInNamespace(@[createRules(others, allChanges)])
+      let setup = "nft add table inet filter && " &
+          "nft 'add chain inet filter input { type filter hook input priority filter; policy drop; }'"
+      var expected = allChanges
+      expected.withInputPolicy = true
+      var ruleset = applyInNamespace(@[createRules(others, expected)], setup)
       check requiredChanges(ruleset, others) == NftAttrs()
       # the old ports are replaced in the nginwho chain. the input chain gets a rule for the new ones
       check requiredChanges(ruleset, cidrs) == NftAttrs(withNginwhoChain: true,
           withInputPolicy: true)
 
       others.ports = @[8080]
-      ruleset = applyInNamespace(@[createRules(others, allChanges)])
+      ruleset = applyInNamespace(@[createRules(others, expected)], setup)
       check requiredChanges(ruleset, others) == NftAttrs()
 
   test "the ports sshd listens on are read from ss":
@@ -354,7 +367,9 @@ LISTEN 0      128 [2001:db8::1]:2223   [::]:* users:(("sshd",pid=3431,fd=6))
       let setup = "nft add table inet filter && " &
           "nft 'add chain inet filter input { type filter hook input priority filter; policy accept; }' && " &
           "nft add rule inet filter input udp dport 51820 accept"
-      let ruleset = applyInNamespace(@[createRules(cidrs, allChanges),
+      var expected = allChanges
+      expected.withInputPolicy = true
+      let ruleset = applyInNamespace(@[createRules(cidrs, expected),
           createLockdown(@[65222], @[80, 443], @[])], setup)
       check requiredChanges(ruleset, cidrs) == NftAttrs()
       check lockdownIsCurrent(ruleset, @[65222], @[80, 443], @[])
