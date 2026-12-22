@@ -2,7 +2,7 @@
 
 import std/[asyncdispatch, net, httpcore, os]
 from std/strutils import find, contains, strip, split, startsWith, endsWith,
-    toHex, removePrefix, toLowerAscii, parseInt
+    toHex, removePrefix, toLowerAscii, parseInt, join
 from std/times import fromUnix, utc, format, now, getTime, toUnix, Time, `==`
 from std/asyncnet import AsyncSocket, recvLine, recv, send, close, getPeerAddr,
     newAsyncSocket, setSockOpt, bindAddr, listen, accept, wrapConnectedSocket
@@ -298,7 +298,11 @@ proc ipKey*(ip: string): string =
   try:
     let address = parseIpAddress(ip)
     if address.family == IpAddressFamily.IPv6:
-      return $address.address_v6[0 ..< 8]
+      let bytes = address.address_v6
+      # an IPv4 client on an IPv6 socket, like ::ffff:1.2.3.4
+      if bytes[0 ..< 12] == [0'u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff]:
+        return bytes[12 .. 15].join(".")
+      return $bytes[0 ..< 8]
   except ValueError:
     discard
   return ip

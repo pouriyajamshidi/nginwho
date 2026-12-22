@@ -236,6 +236,15 @@ suite "countHit":
     check countHit("192.0.2.1") == 2
     check countHit("192.0.2.2") == 1
 
+  test "IPv4 written as IPv6 is the same IPv4 address":
+    check countHit("::ffff:192.0.2.10") == 1
+    check countHit("::ffff:192.0.2.11") == 1
+    check countHit("192.0.2.10") == 2
+    check countHit("::FFFF:192.0.2.10") == 3
+    check countHit("::ffff:c000:20a") == 4
+    # not IPv4, only looks like it
+    check countHit("::ffff:1:c000:20a") == 1
+
 
 proc newDb(): DbConn =
   result = getDbConnection(":memory:")
