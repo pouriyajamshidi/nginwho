@@ -328,11 +328,14 @@ proc setChanged(nftOutput: JsonNode, newCidrs: seq[string],
         # nft lists single addresses like 1.2.3.4/32 as a plain string
         if elem.kind == JString:
           currentSets.add(withMask(elem.getStr()))
-          continue
-        let address = elem["prefix"]["addr"].getStr()
-        let length = elem["prefix"]["len"].getInt()
-        let addressAndLen = fmt"{address}/{length}"
-        currentSets.add(addressAndLen)
+        elif elem.hasKey("prefix"):
+          let address = elem["prefix"]["addr"].getStr()
+          let length = elem["prefix"]["len"].getInt()
+          currentSets.add(fmt"{address}/{length}")
+        else:
+          # added by hand, like 1.2.3.4-1.2.3.9 or an address with a comment.
+          # It is never one of `newCidrs`, so the Set counts as changed
+          currentSets.add($elem)
 
   if not exists:
     warn(fmt"Set {setName} does not exist")

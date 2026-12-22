@@ -233,6 +233,33 @@ suite "nftables":
       let after = applyInNamespace(@[allRules], setup)
       check requiredRules(after, cidrs).isNil
 
+  test "an element added to a Set by hand is removed instead of crashing the check":
+    if not canRunNft():
+      skip()
+    else:
+      let rulesPath = tempDir / "rules.json"
+      writeFile(rulesPath, allRules.pretty())
+      # each with how nft lists it, a range that fits a prefix is listed as one
+      for (setName, element, listed) in [
+          ("Cloudflare_IPv4", "1.2.3.4-1.2.3.9", %*{"range": ["1.2.3.4", "1.2.3.9"]}),
+          ("Cloudflare_IPv6", "2001:db8::1-2001:db8::9", %*{"range": ["2001:db8::1", "2001:db8::9"]}),
+          ("Cloudflare_IPv4", "1.2.3.0-1.2.3.255", %*{"prefix": {"addr": "1.2.3.0", "len": 24}}),
+          ("Cloudflare_IPv4", "1.2.3.4", %"1.2.3.4"),
+          ("Cloudflare_IPv4", "1.2.3.4 comment \"me\"", %*{"elem": {"val": "1.2.3.4", "comment": "me"}})]:
+        checkpoint(element)
+        let setup = "nft add table inet filter && nft -j -f " & quoteShell(rulesPath) &
+            " && nft " & quoteShell("add element inet filter " & setName & " { " & element & " }")
+        let before = applyInNamespace(@[], setup)
+        var added = false
+        for node in before:
+          if node{"set", "name"}.getStr() == setName:
+            added = listed in node["set"]["elem"].getElems()
+        check added
+        check requiredRules(before, cidrs) == allRules
+
+        let after = applyInNamespace(@[allRules], setup)
+        check requiredRules(after, cidrs).isNil
+
   test "an input chain that drops by default is kept and gets the web ports":
     if not canRunNft():
       skip()
