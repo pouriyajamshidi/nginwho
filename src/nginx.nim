@@ -23,7 +23,10 @@ type Log* = object
 
 const
   dateFormat* = "yyyy-MM-dd HH:mm:ss" # how dates are given to the database, in UTC
-  readChunkBytes* = 1024 * 1024
+  # the web server and the trap wait while a chunk is saved, so smaller is better. But a line
+  # must fit in one, and the longest that nginx or our server writes by default is about 125 KB:
+  # a URI, a referrer and a user agent of 8 KB each and a user of 6 KB, with every byte as \xNN
+  readChunkBytes* = 128 * 1024
 
 
 proc ensureNginxLogExists*(logPath: string) =

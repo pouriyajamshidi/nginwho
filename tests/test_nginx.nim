@@ -214,6 +214,15 @@ suite "readNewLines":
     check readNewLines(file, offset, maxBytes = 4).len == 0
     check offset == 4
 
+  test "the longest line nginx or our server writes fits in a chunk":
+    # 8 KB for each of these, and 6 KB for a user, which is sent as base64
+    let field = "\\xFF".repeat(8192)
+    let line = "1.2.3.4 - " & "\\xFF".repeat(6144) & " [18/Nov/2024:10:00:00 +0000] \"GET /" &
+        field & " HTTP/1.1\" 404 153 \"" & field & "\" \"" & field & "\""
+    var offset: int64 = 0
+    writeFile(path, line & "\n")
+    check readNewLines(file, offset).len == 1
+
   test "no complete line yet":
     var offset: int64 = 0
     writeFile(path, "partial")
