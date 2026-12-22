@@ -575,6 +575,29 @@ proc countHit*(ip: string): int =
   return hitsToday[key]
 
 
+proc takeSave(ip: string, hits: int, cfg: TrapConfig): bool =
+  ## Whether this hit may still be saved today, and counts it if so. `hits` comes from
+  ## countHit, which also drops yesterday's counts
+  result = hits <= maxSavedHits and
+      (cfg.maxSavedHitsADay == 0 or savedToday < cfg.maxSavedHitsADay)
+  if result:
+    savedToday.inc
+  # an unsaved hit writes no "Trapping" line either, so say once when they stop,
+  # or a flood would not show up on the trap's side of the dashboard at all
+  if hits == maxSavedHits + 1:
+    warn(fmt"Stopped saving trap hits from {ip} for today, it passed {maxSavedHits}. It is still trapped")
+  if result and savedToday == cfg.maxSavedHitsADay:
+    warn(fmt"Stopped saving trap hits for today, {savedToday} were saved. Bots are still trapped")
+
+
+proc takeBomb(cfg: TrapConfig): bool =
+  ## Whether a bomb may still be sent today, and counts it if so. Call it after countHit,
+  ## which drops yesterday's counts
+  result = cfg.maxBombsADay == 0 or bombsToday < cfg.maxBombsADay
+  if result:
+    bombsToday.inc
+
+
 proc xmlrpcCredentials(body: string): string =
   ## Pulls the usernames and passwords out of an XML-RPC call to wp.getUsersBlogs, which
   ## takes them as its only two strings. system.multicall packs many such calls in one
@@ -641,26 +664,15 @@ proc trapRequest(client: AsyncSocket, req: Request, ip: string, cfg: TrapConfig,
     trap = listedAgent
 
   let hits = countHit(ip)
-  let save = hits <= maxSavedHits and
-      (cfg.maxSavedHitsADay == 0 or savedToday < cfg.maxSavedHitsADay)
-  if save:
-    savedToday.inc
-  # an unsaved hit writes no "Trapping" line either, so say once when they stop,
-  # or a flood would not show up on the trap's side of the dashboard at all
-  if hits == maxSavedHits + 1:
-    warn(fmt"Stopped saving trap hits from {ip} for today, it passed {maxSavedHits}. It is still trapped")
-  if save and savedToday == cfg.maxSavedHitsADay:
-    warn(fmt"Stopped saving trap hits for today, {savedToday} were saved. Bots are still trapped")
+  let save = takeSave(ip, hits, cfg)
   let chosen = if agent.isSome: agent.get.tactic else: none(Tactic)
   # "after N hits": the first N get played with, the next one gets the bomb
   let gzip = req.header("Accept-Encoding").toLowerAscii.contains("gzip")
   var tactic = tacticFor(trap, req.path, hits > cfg.bombAfter, gzip, cfg, chosen)
-  # past the day's bombs, a body that never ends costs us far less to send
-  if tactic == bomb and req.httpMethod != "HEAD":
-    if cfg.maxBombsADay == 0 or bombsToday < cfg.maxBombsADay:
-      bombsToday.inc
-    else:
-      tactic = endless
+  # past the day's bombs, a body that never ends costs us far less to send.
+  # a HEAD request gets no body, so it does not use up a bomb
+  if tactic == bomb and req.httpMethod != "HEAD" and not takeBomb(cfg):
+    tactic = endless
   if save:
     info(fmt"Trapping {ip} in the {tactic} for {req.path} ({trap})")
 
