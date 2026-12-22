@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v7
 
       # installs the latest nimble, which downloads the latest stable nim matching nginwho.nimble
-      - uses: nim-lang/setup-nimble-action@v1
+      - uses: nim-lang/setup-nimble-action@v2
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
