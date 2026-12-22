@@ -3,8 +3,8 @@ from std/terminal import setForegroundColor, resetAttributes, styledWrite,
     styledWriteLine, styleBright, styleUnderscore, fgYellow, fgCyan, fgRed, fgGreen
 from std/strformat import fmt
 from std/strutils import parseInt, repeat, strip, insertSep, align, alignLeft,
-    formatFloat, ffDecimal, rfind, toHex
-from std/unicode import runeLen, runeSubStr
+    formatFloat, ffDecimal, rfind, toHex, continuesWith
+from std/unicode import Rune, runeAt, runeLen, runeSubStr, `$`
 from std/os import fileExists
 from db_connector/db_sqlite import DbConn, Row
 
@@ -137,14 +137,31 @@ proc since(window: TimeWindow): string =
   return (now() - window.duration).format(dateFormat)
 
 
+proc isSafe(rune: Rune): bool =
+  ## False for control characters and for numbers that are not a character at all
+  let code = int(rune)
+  let isControl = code < 0x20 or code in 0x7f .. 0x9f
+  let isCharacter = code <= 0x10ffff and code notin 0xd800 .. 0xdfff
+  return isCharacter and not isControl
+
+
 proc printable(text: string): string =
   ## Bots choose what gets saved, like the passwords they try. Escape codes in it
-  ## must not reach the terminal
-  for c in text:
-    if c < ' ' or c == '\x7f':
-      result.add("\\x" & toHex(ord(c), 2))
+  ## must not reach the terminal, and neither must broken UTF-8, as some terminals
+  ## read a lone \x9B as the start of an escape code
+  var i = 0
+  while i < text.len:
+    let rune = text.runeAt(i)
+    let character = $rune
+    # runeAt does not complain about broken UTF-8, it returns some other character.
+    # Only good UTF-8 gives the same bytes when written again
+    if isSafe(rune) and text.continuesWith(character, i):
+      result.add(character)
+      i += character.len
     else:
-      result.add(c)
+      # one byte at a time, the bytes after a broken one can be fine
+      result.add("\\x" & toHex(ord(text[i]), 2))
+      inc(i)
 
 
 proc fit(text: string, width: int): string =
