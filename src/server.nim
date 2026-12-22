@@ -98,10 +98,12 @@ proc sendText(client: AsyncSocket, req: Request, status: HttpCode,
   var all = headers
   all.add(("Content-Type", "text/plain"))
   all.add(("Content-Length", $body.len))
-  await client.sendTimed(responseHead(status, keepAlive, all))
-  if req.httpMethod != "HEAD":
-    await client.sendTimed(body)
-    return body.len
+  let head = responseHead(status, keepAlive, all)
+  if req.httpMethod == "HEAD":
+    await client.sendTimed(head)
+    return
+  await client.sendTimed(head & body)
+  return body.len
 
 
 proc sendFile(client: AsyncSocket, req: Request, path: string, status: HttpCode,
@@ -140,16 +142,19 @@ proc sendFile(client: AsyncSocket, req: Request, path: string, status: HttpCode,
 
   result.status = status
   headers.add(("Content-Length", $size))
-  await client.sendTimed(responseHead(status, keepAlive, headers))
+  var head = responseHead(status, keepAlive, headers)
   if req.httpMethod == "HEAD":
+    await client.sendTimed(head)
     return
 
+  # the headers go out together with the first piece of the file
   var buffer = newString(chunkBytes)
   while true:
     let n = file.readBuffer(buffer[0].addr, buffer.len)
-    if n <= 0:
+    if n <= 0 and head == "":
       break
-    await client.sendTimed(buffer[0 ..< n])
+    await client.sendTimed(head & buffer[0 ..< n])
+    head = ""
     result.bytesSent += n
 
 
