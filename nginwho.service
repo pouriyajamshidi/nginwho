@@ -6,6 +6,8 @@ After=network.target
 Type=simple
 # root is needed to reload nginx and change nftables rules
 User=root
+# adm is the group that may read logs, so tools like Grafana Alloy can read the --serve log
+Group=adm
 # everything is read from /etc/nginwho/nginwho.conf. add flags here to override it
 ExecStart=/usr/local/bin/nginwho
 Restart=on-failure
@@ -16,6 +18,8 @@ StateDirectory=nginwho
 # 0755 lets tools like Grafana Alloy list the folder to see the database size
 StateDirectoryMode=0755
 LogsDirectory=nginwho
+# visitor IPs are private, so only root and the adm group get in
+LogsDirectoryMode=0750
 
 # hardening. nginwho only writes its database, the nginx CIDRs file and the nftables rules file
 NoNewPrivileges=yes
