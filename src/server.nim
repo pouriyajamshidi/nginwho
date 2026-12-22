@@ -129,8 +129,11 @@ proc sendFile(client: AsyncSocket, req: Request, path: string, status: HttpCode,
     ("ETag", etag),
   ]
 
-  if status == Http200 and (req.header("If-None-Match") in [etag, "*"] or
-      req.header("If-Modified-Since") == lastModified):
+  # the date only counts when no etag is sent, as it can't tell two changes in the same second apart
+  let unchanged =
+    if req.headers.hasKey("If-None-Match"): req.header("If-None-Match") in [etag, "*"]
+    else: req.header("If-Modified-Since") == lastModified
+  if status == Http200 and unchanged:
     await client.sendTimed(responseHead(Http304, keepAlive, headers))
     return (Http304, 0)
 
