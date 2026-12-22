@@ -156,6 +156,30 @@ suite "classify":
     check $classify("/posts/hello") == "none"
     check $classify("/index.xml") == "none"
 
+  test "common words inside a longer name are not trapped, so a broken link to a post is not":
+    check $classify("/posts/env_var_in_docker_file/&") == "none"
+    check $classify("/posts/tcpdump_interface_name/") == "none"
+    check $classify("/tags/docker/") == "none"
+    check $classify("/posts/token_bucket/") == "none"
+    check $classify("/posts/dev-environment/") == "none"
+    check $classify("/posts/evaluating_shells/") == "none"
+    check $classify("/posts/securely-backing-up/") == "none"
+
+  test "the same common words are trapped as the name of a file or folder":
+    check $classify("/Dockerfile") == "config"
+    check $classify("/docker-compose.prod.yml") == "config"
+    check $classify("/.dockerenv") == "config"
+    check $classify("/dump") == "backup"
+    check $classify("/postgres.dump") == "backup"
+    check $classify("/backup/") == "backup"
+    check $classify("/tokens") == "creds"
+    check $classify("/config/secrets.yml") == "creds"
+    check $classify("/.streamlit/secrets.toml") == "creds"
+    check $classify("/shell.php") == "rce"
+    check $classify("/account/login") == "admin"
+    check $classify("/panel") == "admin"
+    check $classify("/.environment") == "env"
+
   test "search engines asking for a sitemap are not trapped":
     check $classify("/sitemap.xml.gz") == "none"
     check $classify("/sitemap_index.xml") == "none"

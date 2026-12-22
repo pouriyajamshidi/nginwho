@@ -393,6 +393,15 @@ proc classifyQuery(query: string): Trap =
   return noTrap
 
 
+proc hasName(path: string, names: openArray[string]): bool =
+  ## Whether a folder or file in the path has one of these names, whatever its extension.
+  ## For common words, which a real post can have too: "token" is in /token.json and
+  ## /api/token/, but not in /posts/token_bucket/
+  for part in path.split('/'):
+    if part.strip(trailing = false, chars = {'.', '_'}).split('.')[0] in names:
+      return true
+
+
 proc classify*(path: string, query = ""): Trap =
   ## What the bot was looking for. The query only counts when it probes, see
   ## classifyQuery, so a real link with a query is not trapped
@@ -403,15 +412,15 @@ proc classify*(path: string, query = ""): Trap =
   if p.contains("sitemap"): return classifyQuery(query)
   # Spring boot endpoints first, so /actuator/env is not read as a plain .env file
   if p.anyOf(["actuator", "jolokia", "heapdump"]): return apiDebug
-  if p.anyOf([".env", "/env.", "__env", "environ", "sendgrid", ".dev.vars"]) or p.endsWith(
-      "/env"): return envFile
+  if p.anyOf([".env", "/env.", "__env", "sendgrid", ".dev.vars"]) or p.endsWith("/env") or
+      p.hasName(["environ", "environment", "environments"]): return envFile
   if p.anyOf([".git", ".svn", ".hg", ".bzr"]): return gitRepo
   if p.anyOf(["wp-", "wordpress", "xmlrpc", "wlwmanifest", "web-stories", "readme.html",
       "license.txt"]) or p.endsWith("/wp"): return wordpress
   if p.anyOf([".aws", "aws.json", "aws.yml", "aws.yaml", "credential", ".ssh", "id_rsa",
               "id_ed25519", ".npmrc", ".pypirc", ".netrc", ".s3cfg", ".boto",
               "rclone",
-              "secret", "firebase", "terraform", "gcp", "stripe",
+              "firebase", "terraform", "gcp", "stripe",
               "serviceaccount",
               "service-account", "service_account", "sa.json", "key.json",
               "privatekey",
@@ -420,12 +429,15 @@ proc classify*(path: string, query = ""): Trap =
               ".cursor", ".codex",
               # keys for AI and other paid APIs, and logins for databases and mail
               "anthropic", "openai", "groq", "vertex", "bedrock", "litellm", "opencode",
-              "keys.json", "token", "vault", "twilio", "mailgun", "google-services",
+              "keys.json", "twilio", "mailgun", "google-services",
               "gc-service", "aws-exports", "azure", ".pgpass", ".my.cnf", ".msmtprc",
-              "s3cmd", "boto.cfg", "dbeaver", ".yarnrc", ".htpasswd", ".tfvars"]):
+              "s3cmd", "boto.cfg", "dbeaver", ".yarnrc", ".htpasswd", ".tfvars"]) or
+      p.hasName(["secret", "secrets", "client_secret", "client_secrets", "user_secrets",
+                 "secret_token", "token", "tokens", "vault", "vault-token"]):
     return creds
   if p.anyOf([".sql", ".bak", ".old", ".zip", ".tar", ".gz", ".tgz", ".rar",
-              ".7z", ".swp", ".log", "error_log", "dump", "backup", ".dmp"]) or p.endsWith(".db"):
+              ".7z", ".swp", ".log", "error_log", ".dump", ".dmp", ".backup"]) or
+      p.endsWith(".db") or p.hasName(["dump", "dumps", "backup", "backups"]):
     return backup
   # path traversal: ../ on linux, ..\ on windows, ..; for tomcat. the path is already
   # decoded, so %2e%2e and %5c are the ones encoded twice
@@ -433,23 +445,26 @@ proc classify*(path: string, query = ""): Trap =
     return rce
   # /cmd, /cmd.php and /proc/self/cmdline, but not the /cmd/ folder of a Go project
   # in a link, like pkg.go.dev/github.com/cilium/ebpf/cmd/bpf2go/
-  if p.anyOf(["passwd", "/bin/sh", "jndi", "${", "shell", "cgi-bin",
-              "/cmd.", "/cmd_", "cmdline", "/cmdb", "getcmd", "eval", ".sh", ".asp",
+  if p.anyOf(["passwd", "/bin/sh", "jndi", "${", "cgi-bin",
+              "/cmd.", "/cmd_", "cmdline", "/cmdb", "getcmd", ".sh", ".asp",
               ".jsp", ".cgi", "php-cgi",
-              "/functionrouter", "/etc/", "/proc/"]) or p.endsWith("/cmd"):
+              "/functionrouter", "/etc/", "/proc/"]) or p.endsWith("/cmd") or
+      p.hasName(["shell", "webshell", "eval", "eval-stdin"]):
     return rce
   # admin and login pages before .php, so a login page like /administrator/index.php
   # gets the fake login that harvests credentials, not the generic php trap
-  if p.anyOf(["admin", "login", "signin", "sign-in", "signup", "register", "dashboard",
-              "backoffice", "webmail", "/manager", "file-manager",
-              "console",
-              "portal", "panel", "secure", "account", "/auth", "reset-password",
+  if p.anyOf(["admin", "login", "signin", "sign-in", "signup", "dashboard",
+              "backoffice", "webmail", "cpanel", "/manager", "file-manager",
+              "/auth", "reset-password",
               "forgot-password", "/ecp/", "zabbix",
               # VPN and appliance logins
               "logonpoint", "/vpn/", "webinterface", "fortisandbox", "/aspera",
               # dashboards of Laravel and Rails, and phpMyAdmin's short name
               "/horizon", "/pulse", "/nova", "/filament", "/sidekiq", "/letter_opener",
-              "/pma"]):
+              "/pma"]) or
+      p.hasName(["register", "console", "portal", "secure", "account", "accounts",
+                 "create-account", "new-account", "panel", "control-panel",
+                 "controlpanel"]):
     return adminPanel
   if p.anyOf([".php", "phpinfo", "_profiler", "_ignition",
               "php_info", "php-info", "artisan", "debugbar", "livewire", "telescope",
@@ -457,7 +472,9 @@ proc classify*(path: string, query = ""): Trap =
               "/plugins/editors", "/media/system/", "/language/en-gb"]):
     return phpFile
   if p.anyOf(["config", "settings", "application.yml", "application.properties",
-              "docker", ".vscode", ".idea", "sftp", ".htaccess",
+              # not just "docker", which is also a tag on a blog
+              ".docker", "/dockerfile.", "docker-compose.",
+              ".vscode", ".idea", "sftp", ".htaccess",
               "serverless",
               "vercel", "netlify", ".travis", "gradle", "package.json",
               "composer.json",
@@ -471,7 +488,7 @@ proc classify*(path: string, query = ""): Trap =
               "pulumi.y", "railway.json", "/app.json", "postman", "/node_modules",
               "server.js", "meta-inf",
               # source maps, which hold the source code
-              "js.map", ".css.map"]):
+              "js.map", ".css.map"]) or p.endsWith("/dockerfile"):
     return configFile
   if p.anyOf(["/api", "graphql", "swagger", "openapi", "/debug", "server-status",
               "server-info", "/info", "/health", "/mcp", "/sse", "/metrics",
