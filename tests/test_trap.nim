@@ -403,9 +403,9 @@ suite "daily limits":
         maxSeconds: 60, dripMinMs: 0, dripMaxMs: 0, bombs: true, bombAfter: 2000), ipLimitDb)
     waitFor sleepAsync(200)
 
-    # the maze is one page, so 1002 of them are quick
+    # a HEAD counts like any other hit but gets no page, so 1002 of them are quick
     for _ in 1 .. 1002:
-      discard get("/.git/", "121.0.0.1", ipLimitPort)
+      discard ask("HEAD", "/.git/", "121.0.0.1", ipLimitPort, "curl")
     check getDbConnection(ipLimitDb).getValue(sql"SELECT COUNT(*) FROM trap_hits") == "1000"
     check loggedWith("Stopped saving trap hits from 121.0.0.1 for today, it passed 1000").len == 1
 
