@@ -946,8 +946,8 @@ free tier of Grafana Cloud, and you can try it all on your machine first with Do
 - **Reading the nginx log is now off by default.** Add `process = true` under `[logs]`,
   or the `--processNginxLogs` flag, to keep saving visits.
 - **The database is upgraded once** the first time the new version starts or runs a report.
-  This takes a few seconds on big databases. Older versions can't read an upgraded database,
-  so keep a copy if you may go back.
+  This takes a few seconds, or about half a minute with millions of visits. Older versions can't
+  read an upgraded database, so keep a copy if you may go back.
 
 The full list of changes is in the [changelog](CHANGELOG.md).
 
