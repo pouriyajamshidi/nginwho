@@ -23,8 +23,8 @@ type
 
   Cidrs* = object
     cdn*: Cdn
-    ipv4*: JsonNode
-    ipv6*: JsonNode
+    ipv4*: seq[string]
+    ipv6*: seq[string]
     etag*: string
 
 
@@ -54,19 +54,15 @@ proc name*(cdn: Cdn): string =
   capitalizeAscii($cdn)
 
 
-proc makeEtag(cdn: Cdn, ipv4, ipv6: JsonNode): string =
+proc makeEtag(cdn: Cdn, ipv4, ipv6: seq[string]): string =
   ## Fastly's API has no etag, so we make one from the ranges for every CDN.
   ## The order of the ranges does not matter
-  var cidrs: seq[string]
-  for cidr in ipv4:
-    cidrs.add(cidr.getStr())
-  for cidr in ipv6:
-    cidrs.add(cidr.getStr())
-  return toHex(hash($cdn & " " & sorted(cidrs).join(" ")))
+  return toHex(hash($cdn & " " & sorted(ipv4 & ipv6).join(" ")))
 
 
 proc parseCidrsResponse*(cdn: Cdn, jsonResponse: JsonNode): Option[Cidrs] =
-  var ipv4Cidrs, ipv6Cidrs: JsonNode
+  ## Only valid ranges are kept, so everything that uses them can take them as they are
+  var ipv4Json, ipv6Json: JsonNode
 
   case cdn
   of Cloudflare:
@@ -74,20 +70,22 @@ proc parseCidrsResponse*(cdn: Cdn, jsonResponse: JsonNode): Option[Cidrs] =
     if not apiSuccess:
       warn(fmt"API `success` is not true: {apiSuccess}")
       return none(Cidrs)
-    ipv4Cidrs = jsonResponse{"result", "ipv4_cidrs"}
-    ipv6Cidrs = jsonResponse{"result", "ipv6_cidrs"}
+    ipv4Json = jsonResponse{"result", "ipv4_cidrs"}
+    ipv6Json = jsonResponse{"result", "ipv6_cidrs"}
   of Fastly:
-    ipv4Cidrs = jsonResponse{"addresses"}
-    ipv6Cidrs = jsonResponse{"ipv6_addresses"}
+    ipv4Json = jsonResponse{"addresses"}
+    ipv6Json = jsonResponse{"ipv6_addresses"}
+
+  let ipv4 = validCidrs(ipv4Json, IpAddressFamily.IPv4)
+  let ipv6 = validCidrs(ipv6Json, IpAddressFamily.IPv6)
 
   # an empty list would flush its nftables Set and block all CDN traffic of that IP version
-  if ipv4Cidrs.isNil or ipv6Cidrs.isNil or ipv4Cidrs.len == 0 or
-      ipv6Cidrs.len == 0:
-    warn("API response is missing IPv4 or IPv6 CIDRs")
+  if ipv4.len == 0 or ipv6.len == 0:
+    warn("API response has no valid IPv4 or IPv6 CIDRs")
     return none(Cidrs)
   else:
-    return some(Cidrs(cdn: cdn, ipv4: ipv4Cidrs, ipv6: ipv6Cidrs,
-        etag: makeEtag(cdn, ipv4Cidrs, ipv6Cidrs)))
+    return some(Cidrs(cdn: cdn, ipv4: ipv4, ipv6: ipv6,
+        etag: makeEtag(cdn, ipv4, ipv6)))
 
 
 proc getCdnCIDRs(cdn: Cdn): Future[Option[Cidrs]] {.async.} =
@@ -131,11 +129,9 @@ proc blockOthers*(ports: seq[int]) =
 proc trustRanges*(cidrs: Cidrs) =
   ## Replaces the ranges `visitorIP` trusts
   var ranges: seq[tuple[network: IpAddress, bits: int]]
-  for list in [cidrs.ipv4, cidrs.ipv6]:
-    # the same check as for nftables. a prefix length past the address would crash fromCdn
-    for cidr in validCidrs(list):
-      let parts = cidr.split('/')
-      ranges.add((parseIpAddress(parts[0]), parseInt(parts[1])))
+  for cidr in cidrs.ipv4 & cidrs.ipv6:
+    let parts = cidr.split('/')
+    ranges.add((parseIpAddress(parts[0]), parseInt(parts[1])))
   trustedRanges = ranges
 
 
@@ -169,12 +165,12 @@ proc populateReverseProxyFile*(filePath: string, cidrs: Cidrs): bool =
     file.write("# IPv4 CIDRs\n")
 
     for cidr in cidrs.ipv4:
-      file.write("set_real_ip_from ", cidr.getStr(), ";\n")
+      file.write("set_real_ip_from ", cidr, ";\n")
 
     file.write("\n# IPv6 CIDRs\n")
 
     for cidr in cidrs.ipv6:
-      file.write("set_real_ip_from ", cidr.getStr(), ";\n")
+      file.write("set_real_ip_from ", cidr, ";\n")
 
     file.write("\n\nreal_ip_header ", realIpHeaders[cidrs.cdn], ";\n")
     return true

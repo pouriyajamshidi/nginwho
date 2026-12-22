@@ -1,10 +1,10 @@
 import std/[unittest, os, json]
 from std/options import isSome, isNone, get
-from std/strutils import contains
+from std/strutils import contains, count
 
 from nginx import Log, parseLogEntry, isStaticAsset, isFromDomain, readNewLines,
     LastRead, offsetAfterLastInserted
-from cdn import Cdn, Cidrs, getCurrentEtag, parseCidrsResponse,
+from cdn import Cdn, getCurrentEtag, parseCidrsResponse,
     populateReverseProxyFile, trustRanges, visitorIP
 
 let tempDir = getTempDir() / "nginwho_test_nginx"
@@ -276,7 +276,7 @@ suite "CDN CIDRs file":
   test "parses the Fastly API response":
     let cidrs = parseCidrsResponse(Fastly, fastlyResponse)
     check cidrs.isSome
-    check cidrs.get.ipv4 == %*["23.235.32.0/20", "151.101.0.0/16"]
+    check cidrs.get.ipv4 == @["23.235.32.0/20", "151.101.0.0/16"]
     check cidrs.get.ipv6.len == 2
 
   test "the etag only changes when the ranges or the CDN change":
@@ -328,12 +328,36 @@ suite "CDN CIDRs file":
     # a Cloudflare response is not a Fastly one
     check parseCidrsResponse(Fastly, apiResponse).isNone
 
-  test "a bad range from the CDN is skipped instead of crashing the check":
-    trustRanges(Cidrs(cdn: Fastly, ipv4: %*["23.235.32.0/40", "nope/20",
-        "23.235.32.9"], ipv6: %*["2a04:4e42::/200"]))
+  test "bad ranges from the CDN are dropped, everything else uses what is left":
+    let cidrs = parseCidrsResponse(Fastly, parseJson("""{
+      "addresses": ["23.235.32.0/40", "nope/20", 42, "2a04:4e40::/32", "23.235.32.9",
+          "1.2.3.0/24; deny all"],
+      "ipv6_addresses": ["2a04:4e42::/200", "151.101.0.0/16", "2a04:4e43::/32"]}""")).get
+    check cidrs.ipv4 == @["23.235.32.9/32"]
+    check cidrs.ipv6 == @["2a04:4e43::/32"]
+
+    trustRanges(cidrs)
     check visitorIP("23.235.32.9", "203.0.113.7") == "203.0.113.7"
     check visitorIP("23.235.32.10", "203.0.113.7") == "23.235.32.10"
     check visitorIP("2a04:4e42::5", "2001:db8::1") == "2a04:4e42::5"
+    check visitorIP("2a04:4e43::5", "2001:db8::1") == "2001:db8::1"
+
+    let path = tempDir / "nginwho_bad"
+    check populateReverseProxyFile(path, cidrs)
+    let content = readFile(path)
+    check content.count("set_real_ip_from") == 2
+    check "set_real_ip_from 23.235.32.9/32;" in content
+
+  test "rejects a response when no valid range is left in one of the lists":
+    # an empty list would block all CDN traffic of that IP version
+    for (ipv4, ipv6) in [
+        ("""["nope/20", "1.2.3.0/40"]""", """["2a04:4e40::/32"]"""),
+        ("""["23.235.32.0/20"]""", """["23.235.32.0/20"]"""),
+        ("""{"a": "23.235.32.0/20"}""", """["2a04:4e40::/32"]"""),
+        (""""23.235.32.0/20"""", """["2a04:4e40::/32"]"""),
+        ("null", """["2a04:4e40::/32"]""")]:
+      check parseCidrsResponse(Fastly, parseJson(
+          "{\"addresses\": " & ipv4 & ", \"ipv6_addresses\": " & ipv6 & "}")).isNone
 
   test "written file gives back the same etag and CIDRs":
     # the etag decides if nginx gets reloaded, the CIDRs feed nftables

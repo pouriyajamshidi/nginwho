@@ -14,8 +14,8 @@ type
 
   NftSet* = object
     name*: string # the CDN, its Sets are <name>_IPv4 and <name>_IPv6
-    ipv4*: JsonNode
-    ipv6*: JsonNode
+    ipv4*: seq[string] # both checked with validCidrs
+    ipv6*: seq[string]
     ports*: seq[int] # sorted, only the CDN can reach them over TCP and UDP
 
   NftAttrs* = object
@@ -218,23 +218,25 @@ proc withMask(cidr: string): string =
     let prefixLen = parseInt(parts[1])
     if prefixLen < 0 or prefixLen > maxLen:
       return ""
+    # not the text as sent, parseInt reads "2_4" as 24 but nginx refuses it
+    return fmt"{parts[0]}/{prefixLen}"
   except ValueError:
     return ""
 
-  return cidr
 
-
-proc validCidrs*(cidrs: JsonNode): seq[string] =
-  ## Returns the CIDRs with a prefix length and skips the invalid ones
-  for cidr in cidrs:
+proc validCidrs*(cidrs: JsonNode, family: IpAddressFamily): seq[string] =
+  ## Returns the CIDRs of `family` with a prefix length and skips the rest.
+  ## Empty when `cidrs` is missing or not a list
+  for cidr in cidrs.getElems():
     let withPrefix = withMask(cidr.getStr())
-    if withPrefix == "":
+    # one IPv6 range in an IPv4 Set, or the other way round, makes nft refuse all the rules
+    if withPrefix == "" or (':' in withPrefix) != (family == IpAddressFamily.IPv6):
       warn(fmt"Skipping invalid CIDR: {cidr}")
       continue
     result.add(withPrefix)
 
 
-proc createSet(cidrs: JsonNode, setName, setType: string): seq[JsonNode] =
+proc createSet(cidrs: seq[string], setName, setType: string): seq[JsonNode] =
   ## Returns the commands that create the Set or replace the elements of an existing one.
   ## `setType` is "ipv4_addr" or "ipv6_addr", as nft names them.
   ## Adding to an existing Set keeps its old elements, so it is flushed first
@@ -245,7 +247,7 @@ proc createSet(cidrs: JsonNode, setName, setType: string): seq[JsonNode] =
   var ipSet = %*{"add": {"set": {"family": "inet", "table": "filter",
       "name": setName, "type": setType, "flags": ["interval"], "elem": []}}}
 
-  for cidr in validCidrs(cidrs):
+  for cidr in cidrs:
     let ipAndPrefixLen = cidr.split("/")
 
     ipSet["add"]["set"]["elem"].add(%*{
@@ -345,7 +347,7 @@ proc setExists(nftOutput: JsonNode, setName: string): bool =
   warn(fmt"Set {setName} does not exist")
 
 
-proc setChanged(nftOutput: JsonNode, newCidrs: JsonNode,
+proc setChanged(nftOutput: JsonNode, newCidrs: seq[string],
     setName: string): bool =
   info(fmt"Checking nftables {setName} Set for changes")
 
@@ -364,9 +366,7 @@ proc setChanged(nftOutput: JsonNode, newCidrs: JsonNode,
         let addressAndLen = fmt"{address}/{length}"
         currentSets.add(addressAndLen)
 
-  let wantedSets = validCidrs(newCidrs)
-
-  if sorted(currentSets) == sorted(wantedSets):
+  if sorted(currentSets) == sorted(newCidrs):
     info(fmt"Set {setName} Set has not changed")
     return false
 
