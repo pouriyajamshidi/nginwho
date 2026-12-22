@@ -758,8 +758,9 @@ proc trapHook*(cfg: TrapConfig, dbPath: string): TrapHook =
     client.trapRequest(req, remoteIP, cfg, db, miss)
 
 
-proc trap*(cfg: TrapConfig, dbPath: string, address = "127.0.0.1") {.async.} =
+proc trap*(cfg: TrapConfig, dbPath: string) {.async.} =
   ## Listens for the requests nginx could not answer
+  const address = "127.0.0.1"
   let db = setupTrap(cfg, dbPath)
 
   let server = newAsyncSocket(Domain.AF_INET)
