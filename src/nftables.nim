@@ -16,7 +16,7 @@ type
     name*: string # the CDN, its Sets are <name>_IPv4 and <name>_IPv6
     ipv4*: JsonNode
     ipv6*: JsonNode
-    ports*: seq[int] = @[80, 443] # sorted, only the CDN can reach them over TCP and UDP
+    ports*: seq[int] # sorted, only the CDN can reach them over TCP and UDP
 
   NftAttrs* = object
     ## The parts of the ruleset nginwho still has to add
@@ -435,10 +435,6 @@ proc changesRequired(nftAttrs: NftAttrs): bool =
 proc acceptOnly*(nftSet: NftSet) =
   ## Raises NftError when the rules can't be checked or applied
   info(fmt"Using `{getRulesetCmd}` to construct nftables rules ")
-
-  if nftSet.ipv4.len == 0 and nftSet.ipv6.len == 0:
-    warn("Received empty NFT Sets")
-    return
 
   # an empty set is an error in nft
   if nftSet.ports.len == 0:

@@ -12,7 +12,7 @@ const allChanges = NftAttrs(withV4Set: true, withV6Set: true,
 let tempDir = getTempDir() / "nginwho_test_nftables"
 createDir(tempDir)
 
-let cidrs = NftSet(name: "Cloudflare", ipv4: %*["173.245.48.0/20", "103.21.244.0/22"],
+let cidrs = NftSet(name: "Cloudflare", ports: @[80, 443], ipv4: %*["173.245.48.0/20", "103.21.244.0/22"],
     ipv6: %*["2400:cb00::/32", "2606:4700::/32"])
 
 
@@ -51,7 +51,7 @@ suite "nftables":
       check body["set"]["name"].getStr() == "Cloudflare_IPv6"
 
   test "invalid CIDRs are skipped instead of crashing":
-    let withJunk = NftSet(name: "Cloudflare", ipv4: %*["173.245.48.0/20", "junk", 42],
+    let withJunk = NftSet(name: "Cloudflare", ports: @[80, 443], ipv4: %*["173.245.48.0/20", "junk", 42],
         ipv6: %*["2400:cb00::/32"])
     let elems =
         createRules(withJunk, NftAttrs(withV4Set: true))["nftables"][^1]["add"]["set"]["elem"]
@@ -77,7 +77,7 @@ suite "nftables":
       skip()
     else:
       let ruleset = applyInNamespace(@[createRules(cidrs, allChanges)])
-      let newCidrs = NftSet(name: "Cloudflare",
+      let newCidrs = NftSet(name: "Cloudflare", ports: @[80, 443],
           ipv4: %*["173.245.48.0/20", "103.21.244.0/22", "141.101.64.0/18"], ipv6: cidrs.ipv6)
       check requiredChanges(ruleset, newCidrs) == NftAttrs(withV4Set: true)
 
@@ -86,7 +86,7 @@ suite "nftables":
     if not canRunNft():
       skip()
     else:
-      let single = NftSet(name: "Cloudflare", ipv4: %*["1.2.3.4", "5.6.7.8/32", "173.245.48.0/20"],
+      let single = NftSet(name: "Cloudflare", ports: @[80, 443], ipv4: %*["1.2.3.4", "5.6.7.8/32", "173.245.48.0/20"],
           ipv6: %*["2001:db8::1", "2400:cb00::/32"])
       let ruleset = applyInNamespace(@[createRules(single, allChanges)])
       check requiredChanges(ruleset, single) == NftAttrs()
@@ -97,7 +97,7 @@ suite "nftables":
       skip()
     else:
       let first = applyInNamespace(@[createRules(cidrs, allChanges)])
-      let newCidrs = NftSet(name: "Cloudflare", ipv4: %*["173.245.48.0/20"],
+      let newCidrs = NftSet(name: "Cloudflare", ports: @[80, 443], ipv4: %*["173.245.48.0/20"],
           ipv6: %*["2606:4700::/32"])
       let changes = requiredChanges(first, newCidrs)
 
@@ -110,7 +110,7 @@ suite "nftables":
     if not canRunNft():
       skip()
     else:
-      let fastly = NftSet(name: "Fastly", ipv4: %*["151.101.0.0/16"], ipv6: %*["2a04:4e42::/32"])
+      let fastly = NftSet(name: "Fastly", ports: @[80, 443], ipv4: %*["151.101.0.0/16"], ipv6: %*["2a04:4e42::/32"])
       let first = applyInNamespace(@[createRules(cidrs, allChanges)])
       let changes = requiredChanges(first, fastly)
       check changes == NftAttrs(withV4Set: true, withV6Set: true,
