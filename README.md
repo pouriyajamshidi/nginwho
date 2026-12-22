@@ -616,10 +616,12 @@ nginwho does not touch the rules you already have. It only adds its own parts ne
 - The `inet filter` table, if you don't have one.
 - Two sets with the CDN's addresses, like `Cloudflare_IPv4` and `Cloudflare_IPv6`.
 - Its own chain called `nginwho`, which drops web traffic from everyone else.
-- One rule in your `input` chain that lets the web ports in, only if you don't have one
-  already. Without it your own rules could drop the CDN's traffic.
+- One rule in your `input` chain that lets the web ports in, only if you have that chain and
+  the rule is not there yet. Without it your own rules could drop the CDN's traffic.
 
-Only what changed is updated, so when the CDN adds one address, only that address is added.
+Nothing is written when nothing changed. When something did, like a new address of the CDN,
+nginwho writes its sets and its chain again, all at once, so nothing gets through in between.
+The packet counters in the chain start at zero again then.
 The `nginwho` chain is nginwho's alone, so don't put your own rules in it: they are removed
 when nginwho updates it. When you switch CDN, the old CDN's rules there are replaced so they
 don't block the new one.
