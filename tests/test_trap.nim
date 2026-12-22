@@ -531,11 +531,20 @@ suite "live trap":
       check held.len == 1
       check held[0].contains(" seconds in the drip for " & shown & ", sent ")
 
+  test "the query is in the log lines too, as it can be the only part that says what they wanted":
+    logged.lines = @[]
+    discard get("/?rest_route=/wp/v2/users/", "45.9.1.16")
+    check loggedWith("Trapping ") ==
+        @["Trapping 45.9.1.16 in the drip for /?rest_route=/wp/v2/users/ (wordpress)"]
+    check loggedWith("Trap held ")[0].contains(" for /?rest_route=/wp/v2/users/, sent ")
+
   test "a very long path is cut in the log lines, so syslog keeps the name of the trap at the end":
     for (path, shown) in [
       ("/.env/" & "a".repeat(8000), "/.env/" & "a".repeat(1018)),
       # sent as raw bytes, each one takes four characters in the log
       ("/.env/" & "\x9b".repeat(8000), "/.env/" & r"\x9B".repeat(1018)),
+      # the path and its query are cut together
+      ("/.env?" & "a".repeat(8000), "/.env?" & "a".repeat(1018)),
     ]:
       logged.lines = @[]
       discard get(path, "45.9.1.15")
