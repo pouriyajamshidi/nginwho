@@ -626,19 +626,21 @@ proc submittedCredentials*(body: string): string =
   if body.contains("<methodCall>"):
     return xmlrpcCredentials(body)
 
-  var user, password: string
+  var user: string
+  var password = none(string)
   for field in body.split('&'):
     let pair = field.split('=', maxsplit = 1)
     if pair.len != 2:
       continue
     case pair[0]
     of "log", "username", "user", "email", "name": user = decodeUrl(pair[1])
-    of "pwd", "password", "pass", "passwd": password = decodeUrl(pair[1])
+    of "pwd", "password", "pass", "passwd": password = some(decodeUrl(pair[1]))
     else: discard
 
-  if user == "" and password == "":
+  # a name without a password field asks whether the user exists, it is not a login
+  if password.isNone or (user == "" and password.get == ""):
     return ""
-  return fmt"tried {user}:{password}"
+  return fmt"tried {user}:{password.get}"
 
 
 proc trapFor(req: Request, agent: Option[Agent], miss: bool): Trap =

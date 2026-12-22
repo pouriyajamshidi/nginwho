@@ -206,6 +206,11 @@ suite "submittedCredentials":
     check submittedCredentials("log=admin&pwd=hunter%212&wp-submit=Log+In") == "tried admin:hunter!2"
     check submittedCredentials("<?php system('id'); ?>") == ""
 
+  test "a name alone is not a login, an empty password is":
+    check submittedCredentials("username=admin") == ""
+    check submittedCredentials("log=admin&pwd=") == "tried admin:"
+    check submittedCredentials("log=&pwd=") == ""
+
   test "an XML-RPC login, alone or many in a system.multicall":
     check submittedCredentials("""<?xml version="1.0"?><methodCall>
 <methodName>wp.getUsersBlogs</methodName><params>
