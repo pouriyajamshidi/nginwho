@@ -156,6 +156,10 @@ proc getArgs(): Args =
         of "port": args.port = parsePort(p.val)
         of "cert": args.cert = p.val
         of "key": args.key = p.val
+        else:
+          let dashes = if p.kind == cmdShortOption: "-" else: "--"
+          error(fmt"Unknown flag {dashes}{p.key}")
+          usage(1)
       except ValueError as e:
         error(fmt"Bad value '{p.val}' for --{p.key}: {e.msg}")
         usage(1)

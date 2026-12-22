@@ -1,12 +1,13 @@
 ## Reads /etc/nginwho/nginwho.conf. Command line flags win over it
 
-from std/parsecfg import loadConfig, Config, getSectionValue
+from std/parsecfg import loadConfig, Config, getSectionValue, delSectionKey,
+    delSection, sections
 from std/strutils import parseInt, parseBool, parseEnum, toLowerAscii, split
 from std/strformat import fmt
 from std/os import fileExists
 from std/algorithm import sorted
 from std/sequtils import deduplicate
-from std/tables import hasKey, `[]`, pairs
+from std/tables import hasKey, `[]`, pairs, keys
 from std/options import some, none
 from std/logging import info
 
@@ -92,15 +93,17 @@ proc atLeast(min: int): proc (value: string): int =
       raise newException(ValueError, fmt"must be at least {min}")
 
 
-proc getString(config: Config, section, key: string, fallback: string): string =
+proc getString(config: var Config, section, key: string, fallback: string): string =
+  ## Takes the key out of `config`, so the keys left at the end are the unknown ones
   let value = config.getSectionValue(section, key)
+  config.delSectionKey(section, key)
   return if value == "": fallback else: value
 
 
-proc get[T](config: Config, section, key: string, fallback: T, parse: proc (
+proc get[T](config: var Config, section, key: string, fallback: T, parse: proc (
     value: string): T): T =
   ## Parses the value with `parse`. A missing value keeps `fallback`, a bad one raises ValueError
-  let value = config.getSectionValue(section, key)
+  let value = config.getString(section, key, "")
   if value == "":
     return fallback
   try:
@@ -112,6 +115,7 @@ proc get[T](config: Config, section, key: string, fallback: T, parse: proc (
 proc readConfigFile*(path: string, args: var Args) =
   ## Fills `args` from the config file. A missing file is fine, the defaults stand.
   ## Raises IOError when the file can't be read, and ValueError on a bad value
+  ## or an unknown key
   if not fileExists(path):
     return
 
@@ -183,3 +187,10 @@ proc readConfigFile*(path: string, args: var Args) =
           raise newException(ValueError,
               fmt"Bad value '{value}' for {name} in [trap.agents]: {e.msg}")
       args.trap.agents.add(agent)
+    config.delSection("trap.agents")
+
+  # every known key is taken out by now. a typo like lockdwon must not leave the firewall open
+  for section in config.sections:
+    for key in config[section].keys:
+      let place = if section == "": "above the first section" else: fmt"in [{section}]"
+      raise newException(ValueError, fmt"Unknown key '{key}' {place}")

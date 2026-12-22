@@ -2,7 +2,7 @@
 
 import std/[unittest, os]
 from std/osproc import execCmdEx, startProcess, terminate, waitForExit, close
-from std/strutils import splitLines, strip, contains
+from std/strutils import splitLines, strip, contains, startsWith, split
 from db_connector/db_sqlite import open, close, getValue, sql
 
 from nginwho import version, maintainer
@@ -53,6 +53,35 @@ suite "cli":
       check exitCode == 1
       check "Bad value" in output
 
+  test "an unknown flag exits with an error that names it":
+    # each comes with a flag that works on its own, so only the unknown one can stop nginwho
+    let path = tempDir / "unknown_flag.db"
+    open(path, "", "", "").close()
+    let report = "--config=" & quoteShell(tempDir / "none.conf") & " --report --dbPath=" & quoteShell(path) & " "
+    for (args, name) in [("--lockdwon", "--lockdwon"), ("--lockdwon=true", "--lockdwon"),
+        ("--Lockdown", "--Lockdown"), ("-x", "-x"), ("-x=1", "-x")]:
+      let (output, exitCode) = run(report & args)
+      check exitCode == 1
+      check ("Unknown flag " & name & "\n") in output
+
+  test "every flag in the help is known":
+    # --help comes last and quits with 0, so it is only reached when the flag before it is known
+    let config = "--config=" & quoteShell(tempDir / "none.conf") & " "
+    var flags = 0
+    for line in run(config & "--help").output.splitLines():
+      if not line.startsWith("  --"):
+        continue
+      let flag = line.strip().split({' ', ','})[0]
+      let value =
+        case flag
+        of "--interval", "--sshPort", "--webPorts", "--quicPorts", "--port", "--trapPort": "=10"
+        of "--cdn": "=fastly"
+        else: ""
+      if flag notin ["--help", "--version", "--config"]:
+        check run(config & flag & value & " --help").exitCode == 0
+        flags += 1
+    check flags > 15
+
   test "a flag value after a space is an error instead of being ignored":
     for args in ["--processNginxLogs --omitReferrer example.com", "--report --dbPath /tmp/x.db"]:
       let (output, exitCode) = run(args)
@@ -69,6 +98,7 @@ suite "cli":
         ("[trap]\ndrip_min_ms = 900\ndrip_max_ms = 100\n", "drip_min_ms (900) is above drip_max_ms (100) in [trap]"),
         ("[cdn]\nname = akamai\n", "Bad value 'akamai' for name in [cdn]: must be cloudflare or fastly"),
         ("[firewall]\nlockdown = ture\n", "Bad value 'ture' for lockdown in [firewall]"),
+        ("[firewall]\nlockdwon = true\n", "Unknown key 'lockdwon' in [firewall]"),
         ("[trap.agents]\nDeepSeek = slow\n",
           "Bad value 'slow' for DeepSeek in [trap.agents]: must be drip, endless, maze, login or bomb")]:
       writeFile(conf, content)

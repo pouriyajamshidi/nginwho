@@ -1,4 +1,5 @@
 import std/[unittest, os, options]
+from std/strutils import splitLines, strip, split, contains, allCharsInSet
 
 from config import Args, readConfigFile
 from cdn import Cdn
@@ -127,3 +128,52 @@ bytespider
   test "a bad tactic in [trap.agents] raises":
     expect ValueError:
       discard read("[trap.agents]\ngptbot = mazee\n")
+
+  test "an unknown key or section raises, naming both":
+    for (content, message) in [
+        ("[firewall]\nlockdwon = true\n", "Unknown key 'lockdwon' in [firewall]"),
+        ("[firewal]\nlockdown = true\n", "Unknown key 'lockdown' in [firewal]"),
+        # a known key in the wrong section
+        ("[server]\nenabled = true\nlockdown = true\n", "Unknown key 'lockdown' in [server]"),
+        ("lockdown = true\n[logs]\nprocess = true\n", "Unknown key 'lockdown' above the first section"),
+        # upper and lower case are not the same
+        ("[Firewall]\nlockdown = true\n", "Unknown key 'lockdown' in [Firewall]"),
+        ("[firewall]\nLockdown = true\n", "Unknown key 'Lockdown' in [firewall]"),
+        # a flag in the config file
+        ("[firewall]\n--lockdown\n", "Unknown key '--lockdown' in [firewall]"),
+        # no value
+        ("[firewall]\nlockdwon\n", "Unknown key 'lockdwon' in [firewall]"),
+        # a value is cut at a comma, the rest must not be lost
+        ("[firewall]\nweb_ports = 80,443\n", "Unknown key ',443' in [firewall]")]:
+      try:
+        discard read(content)
+        checkpoint(content)
+        fail()
+      except ValueError as e:
+        check e.msg == message
+
+  test "every key in the sample configs and the README is known":
+    # the keys that are commented out count too, so their # is removed
+    proc uncommented(text: string): string =
+      for line in text.splitLines:
+        let setting = line.strip(chars = {'#', ' '})
+        let isKey = '=' in setting and setting.split('=')[0].strip.allCharsInSet({'a'..'z', '_'})
+        result.add((if isKey or setting == "[trap.agents]": setting else: line) & "\n")
+
+    var full = 0
+    let project = currentSourcePath.parentDir / ".."
+    var configs = @[readFile(project / "nginwho.conf"),
+      readFile(project / "observability/test/nginwho.conf"),
+      readFile(project / "observability/test/nginwho-serve.conf")]
+    for part in readFile(project / "README.md").split("```ini\n")[1..^1]:
+      configs.add(part.split("```")[0])
+
+    for config in configs:
+      let args = read(uncommented(config))
+      # only the two that list every setting have this one, commented out
+      if args.sshPort == 22 and args.trap.files != "":
+        full += 1
+        check args.omitReferrer == "example.com"
+        check args.cert == "/etc/ssl/example.com.pem"
+        check args.quicPorts == @[443]
+    check full == 2
