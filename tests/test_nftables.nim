@@ -3,18 +3,17 @@ from std/osproc import execCmdEx
 from std/strutils import contains
 from std/net import IpAddressFamily
 
-from nftables import NftSet, NftAttrs, NftError, createRules, requiredChanges,
-    validCidrs, createLockdown, lockdownIsCurrent, parseSshPorts, lockDown
-
-# on a machine without an input chain
-const allChanges = NftAttrs(withV4Set: true, withV6Set: true,
-    withNginwhoChain: true)
+from nftables import NftSet, NftError, requiredRules, validCidrs,
+    createLockdown, lockdownIsCurrent, parseSshPorts, lockDown
 
 let tempDir = getTempDir() / "nginwho_test_nftables"
 createDir(tempDir)
 
 let cidrs = NftSet(name: "Cloudflare", ports: @[80, 443], ipv4: @["173.245.48.0/20", "103.21.244.0/22"],
     ipv6: @["2400:cb00::/32", "2606:4700::/32"])
+
+# what a machine without any rules needs
+let allRules = requiredRules(%*[], cidrs)
 
 
 proc canRunNft(): bool =
@@ -37,19 +36,38 @@ proc applyInNamespace(rulesFiles: seq[JsonNode],
   return parseJson(output)["nftables"]
 
 
+proc inputRules(ruleset: JsonNode): seq[JsonNode] =
+  ## The rules in the user's input chain
+  for node in ruleset:
+    if node{"rule", "family"}.getStr() == "inet" and node{"rule", "chain"}.getStr() == "input":
+      result.add(node["rule"]["expr"])
+
+
 suite "nftables":
   test "an empty inet filter table needs everything":
     let ruleset = %*[{"table": {"family": "inet", "name": "filter", "handle": 1}}]
-    check requiredChanges(ruleset, cidrs) == allChanges
-
-  test "only the requested parts are created":
-    let rules = createRules(cidrs, NftAttrs(withV6Set: true))["nftables"]
+    check requiredRules(ruleset, cidrs) == allRules
     # the table always comes first, adding it does nothing when it exists
-    check rules[0] == %*{"add": {"table": {"family": "inet", "name": "filter"}}}
-    for command in rules[1 .. ^1]:
-      let body = if command.hasKey("add"): command["add"] else: command["flush"]
-      check body.hasKey("set")
-      check body["set"]["name"].getStr() == "Cloudflare_IPv6"
+    check allRules["nftables"][0] == %*{"add": {"table": {"family": "inet", "name": "filter"}}}
+    for (kind, name) in {"set": "Cloudflare_IPv4", "set": "Cloudflare_IPv6", "chain": "nginwho"}:
+      var added = false
+      for command in allRules["nftables"]:
+        if command{"add", kind, "name"}.getStr() == name:
+          added = true
+      check added
+
+  test "everything is written again when any part is missing":
+    if not canRunNft():
+      skip()
+    else:
+      let ruleset = applyInNamespace(@[allRules])
+      for (kind, name) in {"set": "Cloudflare_IPv4", "set": "Cloudflare_IPv6", "chain": "nginwho"}:
+        var without = newJArray()
+        for node in ruleset:
+          if node{kind, "name"}.getStr() != name:
+            without.add(node)
+        check without.len == ruleset.len - 1
+        check requiredRules(without, cidrs) == allRules
 
   test "junk CIDRs are dropped":
     check validCidrs(%*["1.2.3.0/24", "not-an-ip/8", "1.2.3.0/33", "1.2.3.0/abc", "1.2.3.0/24/1",
@@ -84,20 +102,31 @@ suite "nftables":
     if not canRunNft():
       skip()
     else:
-      let ruleset = applyInNamespace(@[createRules(cidrs, allChanges)])
-      check requiredChanges(ruleset, cidrs) == NftAttrs()
+      let ruleset = applyInNamespace(@[allRules])
+      check requiredRules(ruleset, cidrs).isNil
       # an input chain of our own would accept everything, so it is not made
       for node in ruleset:
         check node{"chain", "name"}.getStr() != "input"
 
-  test "changed Cloudflare CIDRs only update the sets":
+  test "changed Cloudflare CIDRs are written, and the user's input chain stays as it is":
     if not canRunNft():
       skip()
     else:
-      let ruleset = applyInNamespace(@[createRules(cidrs, allChanges)])
+      let setup = "nft add table inet filter && " &
+          "nft 'add chain inet filter input { type filter hook input priority filter; policy drop; }' && " &
+          "nft add rule inet filter input tcp dport 22 accept"
+      let first = requiredRules(applyInNamespace(@[], setup), cidrs)
+      let ruleset = applyInNamespace(@[first], setup)
       let newCidrs = NftSet(name: "Cloudflare", ports: @[80, 443],
           ipv4: @["173.245.48.0/20", "103.21.244.0/22", "141.101.64.0/18"], ipv6: cidrs.ipv6)
-      check requiredChanges(ruleset, newCidrs) == NftAttrs(withV4Set: true)
+      let changes = requiredRules(ruleset, newCidrs)
+      check changes == requiredRules(%*[], newCidrs)
+
+      let after = applyInNamespace(@[first, changes], setup)
+      check requiredRules(after, newCidrs).isNil
+      # the user's own rule and the one for the web ports, not added twice
+      check inputRules(after).len == 2
+      check inputRules(after) == inputRules(ruleset)
 
   test "single IPs are applied and the next run sees nothing to change":
     # nft lists 1.2.3.4/32 back as a plain "1.2.3.4" instead of a prefix
@@ -106,22 +135,21 @@ suite "nftables":
     else:
       let single = NftSet(name: "Cloudflare", ports: @[80, 443], ipv4: @["1.2.3.4/32", "5.6.7.8/32", "173.245.48.0/20"],
           ipv6: @["2001:db8::1/128", "2400:cb00::/32"])
-      let ruleset = applyInNamespace(@[createRules(single, allChanges)])
-      check requiredChanges(ruleset, single) == NftAttrs()
+      let ruleset = applyInNamespace(@[requiredRules(%*[], single)])
+      check requiredRules(ruleset, single).isNil
 
   test "removed Cloudflare CIDRs are removed from the sets":
     # otherwise they stay allowed and the sets are applied again every six hours
     if not canRunNft():
       skip()
     else:
-      let first = applyInNamespace(@[createRules(cidrs, allChanges)])
+      let first = applyInNamespace(@[allRules])
       let newCidrs = NftSet(name: "Cloudflare", ports: @[80, 443], ipv4: @["173.245.48.0/20"],
           ipv6: @["2606:4700::/32"])
-      let changes = requiredChanges(first, newCidrs)
+      let changes = requiredRules(first, newCidrs)
 
-      let after = applyInNamespace(@[createRules(cidrs, allChanges),
-          createRules(newCidrs, changes)])
-      check requiredChanges(after, newCidrs) == NftAttrs()
+      let after = applyInNamespace(@[allRules, changes])
+      check requiredRules(after, newCidrs).isNil
 
   test "switching CDN replaces the old CDN's rules":
     # the old drop rules would block all traffic from the new CDN
@@ -129,14 +157,12 @@ suite "nftables":
       skip()
     else:
       let fastly = NftSet(name: "Fastly", ports: @[80, 443], ipv4: @["151.101.0.0/16"], ipv6: @["2a04:4e42::/32"])
-      let first = applyInNamespace(@[createRules(cidrs, allChanges)])
-      let changes = requiredChanges(first, fastly)
-      check changes == NftAttrs(withV4Set: true, withV6Set: true,
-          withNginwhoChain: true)
+      let first = applyInNamespace(@[allRules])
+      let changes = requiredRules(first, fastly)
+      check changes == requiredRules(%*[], fastly)
 
-      let after = applyInNamespace(@[createRules(cidrs, allChanges),
-          createRules(fastly, changes)])
-      check requiredChanges(after, fastly) == NftAttrs()
+      let after = applyInNamespace(@[allRules, changes])
+      check requiredRules(after, fastly).isNil
 
       var rules: seq[string]
       for node in after:
@@ -155,7 +181,7 @@ suite "nftables":
       skip()
     else:
       let path = tempDir / "loopback.json"
-      writeFile(path, createRules(cidrs, allChanges).pretty())
+      writeFile(path, allRules.pretty())
       let script = "ip link set lo up && nft add table inet filter && nft -j -f " &
           quoteShell(path) & " && timeout 2 bash -c 'echo > /dev/tcp/127.0.0.1/80'"
       let (output, _) = execCmdEx("unshare -rn sh -c " & quoteShell(script))
@@ -168,10 +194,10 @@ suite "nftables":
       # no table at all, or only tables nginwho does not use
       for setup in ["true", "nft add table inet firewalld && nft add table ip filter"]:
         let before = applyInNamespace(@[], setup)
-        check requiredChanges(before, cidrs) == allChanges
+        check requiredRules(before, cidrs) == allRules
 
-        let after = applyInNamespace(@[createRules(cidrs, allChanges)], setup)
-        check requiredChanges(after, cidrs) == NftAttrs()
+        let after = applyInNamespace(@[allRules], setup)
+        check requiredRules(after, cidrs).isNil
 
   test "chains and sets with the same names in other tables are not taken for nginwho's":
     if not canRunNft():
@@ -183,16 +209,17 @@ suite "nftables":
           "nft add table inet other && nft add chain inet other nginwho && " &
           "nft 'add set inet other Cloudflare_IPv4 { type ipv4_addr; flags interval; }'"
       let before = applyInNamespace(@[], setup)
-      check requiredChanges(before, cidrs) == allChanges
+      check requiredRules(before, cidrs) == allRules
 
-      let after = applyInNamespace(@[createRules(cidrs, allChanges)], setup)
-      check requiredChanges(after, cidrs) == NftAttrs()
+      let after = applyInNamespace(@[allRules], setup)
+      check requiredRules(after, cidrs).isNil
 
       # with an input chain of the user too, the web rule in the other table does not count
       let withInput = setup & " && nft add rule ip filter input tcp dport '{ 80, 443 }' accept && " &
           "nft add table inet filter && " &
           "nft 'add chain inet filter input { type filter hook input priority filter; policy drop; }'"
-      check requiredChanges(applyInNamespace(@[], withInput), cidrs).withInputPolicy
+      let rules = requiredRules(applyInNamespace(@[], withInput), cidrs)
+      check inputRules(applyInNamespace(@[rules], withInput)).len == 1
 
   test "an empty Set is filled instead of crashing the check":
     if not canRunNft():
@@ -201,10 +228,10 @@ suite "nftables":
       let setup = "nft add table inet filter && " &
           "nft 'add set inet filter Cloudflare_IPv4 { type ipv4_addr; flags interval; }'"
       let before = applyInNamespace(@[], setup)
-      check requiredChanges(before, cidrs) == allChanges
+      check requiredRules(before, cidrs) == allRules
 
-      let after = applyInNamespace(@[createRules(cidrs, allChanges)], setup)
-      check requiredChanges(after, cidrs) == NftAttrs()
+      let after = applyInNamespace(@[allRules], setup)
+      check requiredRules(after, cidrs).isNil
 
   test "an input chain that drops by default is kept and gets the web ports":
     if not canRunNft():
@@ -214,26 +241,36 @@ suite "nftables":
           "nft 'add chain inet filter input { type filter hook input priority filter; policy drop; }' && " &
           "nft add rule inet filter input tcp dport 22 accept"
       let before = applyInNamespace(@[], setup)
-      var expected = allChanges
-      expected.withInputPolicy = true
-      check requiredChanges(before, cidrs) == expected
-
-      let after = applyInNamespace(@[createRules(cidrs, expected)], setup)
-      check requiredChanges(after, cidrs) == NftAttrs()
+      let after = applyInNamespace(@[requiredRules(before, cidrs)], setup)
+      check requiredRules(after, cidrs).isNil
+      check inputRules(after).len == 2
+      check inputRules(after)[0] == inputRules(before)[0]
       var policy = ""
       for node in after:
         if node{"chain", "name"}.getStr() == "input":
           policy = node["chain"]["policy"].getStr()
       check policy == "drop"
 
+  test "an input chain made after nginwho's rules gets the web ports too":
+    if not canRunNft():
+      skip()
+    else:
+      let newChain = %*{"nftables": [{"add": {"chain": {"family": "inet", "table": "filter",
+          "name": "input", "type": "filter", "hook": "input", "prio": 0, "policy": "drop"}}}]}
+      let before = applyInNamespace(@[allRules, newChain])
+      let after = applyInNamespace(@[allRules, newChain, requiredRules(before, cidrs)])
+      check requiredRules(after, cidrs).isNil
+      check inputRules(after).len == 1
+
   test "a rule put in the nginwho chain by hand is removed":
     if not canRunNft():
       skip()
     else:
-      var ruleset = applyInNamespace(@[createRules(cidrs, allChanges)])
-      ruleset.add(%*{"rule": {"family": "inet", "table": "filter",
-          "chain": "nginwho", "expr": [{"drop": nil}]}})
-      check requiredChanges(ruleset, cidrs) == NftAttrs(withNginwhoChain: true)
+      let byHand = %*{"nftables": [{"add": {"rule": {"family": "inet", "table": "filter",
+          "chain": "nginwho", "expr": [{"drop": nil}]}}}]}
+      let ruleset = applyInNamespace(@[allRules, byHand])
+      check requiredRules(ruleset, cidrs) == allRules
+      check requiredRules(applyInNamespace(@[allRules, byHand, allRules]), cidrs).isNil
 
   test "the nginwho chain of older versions is moved to the raw priority":
     if not canRunNft():
@@ -244,10 +281,10 @@ suite "nftables":
           "nft 'add chain inet filter nginwho { type filter hook prerouting priority -10; policy accept; }' && " &
           "nft add rule inet filter nginwho ip saddr != @Cloudflare_IPv4 tcp dport '{ 80, 443 }' counter log prefix NGINWHO_DROPPED_v4 drop"
       let before = applyInNamespace(@[], setup)
-      check requiredChanges(before, cidrs).withNginwhoChain
+      check requiredRules(before, cidrs) == allRules
 
-      let after = applyInNamespace(@[createRules(cidrs, requiredChanges(before, cidrs))], setup)
-      check requiredChanges(after, cidrs) == NftAttrs()
+      let after = applyInNamespace(@[allRules], setup)
+      check requiredRules(after, cidrs).isNil
       for node in after:
         if node{"chain", "name"}.getStr() == "nginwho":
           check node["chain"]["prio"].getInt() == -300
@@ -260,7 +297,8 @@ suite "nftables":
           "nft 'add chain inet filter input { type filter hook input priority filter; policy drop; }' && " &
           "nft add rule inet filter input tcp dport '{ 80, 443 }' counter accept"
       let before = applyInNamespace(@[], setup)
-      check not requiredChanges(before, cidrs).withInputPolicy
+      # allRules has no rule for the input chain
+      check requiredRules(before, cidrs) == allRules
 
   test "other web ports, and only one, are blocked and seen as current":
     if not canRunNft():
@@ -270,17 +308,18 @@ suite "nftables":
       others.ports = @[443, 8080]
       let setup = "nft add table inet filter && " &
           "nft 'add chain inet filter input { type filter hook input priority filter; policy drop; }'"
-      var expected = allChanges
-      expected.withInputPolicy = true
-      var ruleset = applyInNamespace(@[createRules(others, expected)], setup)
-      check requiredChanges(ruleset, others) == NftAttrs()
+      let before = applyInNamespace(@[], setup)
+      let first = requiredRules(before, others)
+      var ruleset = applyInNamespace(@[first], setup)
+      check requiredRules(ruleset, others).isNil
       # the old ports are replaced in the nginwho chain. the input chain gets a rule for the new ones
-      check requiredChanges(ruleset, cidrs) == NftAttrs(withNginwhoChain: true,
-          withInputPolicy: true)
+      let after = applyInNamespace(@[first, requiredRules(ruleset, cidrs)], setup)
+      check requiredRules(after, cidrs).isNil
+      check inputRules(after).len == 2
 
       others.ports = @[8080]
-      ruleset = applyInNamespace(@[createRules(others, expected)], setup)
-      check requiredChanges(ruleset, others) == NftAttrs()
+      ruleset = applyInNamespace(@[requiredRules(before, others)], setup)
+      check requiredRules(ruleset, others).isNil
 
   test "the ports sshd listens on are read from ss":
     let ss = """
@@ -367,11 +406,9 @@ LISTEN 0      128 [2001:db8::1]:2223   [::]:* users:(("sshd",pid=3431,fd=6))
       let setup = "nft add table inet filter && " &
           "nft 'add chain inet filter input { type filter hook input priority filter; policy accept; }' && " &
           "nft add rule inet filter input udp dport 51820 accept"
-      var expected = allChanges
-      expected.withInputPolicy = true
-      let ruleset = applyInNamespace(@[createRules(cidrs, expected),
+      let ruleset = applyInNamespace(@[requiredRules(applyInNamespace(@[], setup), cidrs),
           createLockdown(@[65222], @[80, 443], @[])], setup)
-      check requiredChanges(ruleset, cidrs) == NftAttrs()
+      check requiredRules(ruleset, cidrs).isNil
       check lockdownIsCurrent(ruleset, @[65222], @[80, 443], @[])
       var userRule = false
       for node in ruleset:

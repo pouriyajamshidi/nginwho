@@ -18,13 +18,6 @@ type
     ipv6*: seq[string]
     ports*: seq[int] # sorted, only the CDN can reach them over TCP and UDP
 
-  NftAttrs* = object
-    ## The parts of the ruleset nginwho still has to add
-    withV4Set*: bool
-    withV6Set*: bool
-    withNginwhoChain*: bool
-    withInputPolicy*: bool
-
 
 const
   getRulesetCmd = "nft -j list ruleset"
@@ -300,25 +293,19 @@ proc createInputChainPolicy(ports: seq[int]): JsonNode =
       %*{"accept": nil}])
 
 
-proc createRules*(nftSet: NftSet, nftAttrs: NftAttrs): JsonNode =
+proc createRules(nftSet: NftSet, withInputPolicy: bool): JsonNode =
+  ## Everything nginwho needs. Its own Sets and chain are replaced when they exist
   info("Creating nftables rules")
 
   # adding a table that exists does nothing, so this makes `inet filter` only when there is none
   var rules = %* {"nftables": [{"add": {"table": {"family": "inet", "name": "filter"}}}]}
 
-  if nftAttrs.withV4Set:
-    for command in createSet(nftSet.ipv4, nftSet.setNameV4, "ipv4_addr"):
-      rules["nftables"].add(command)
+  for command in createSet(nftSet.ipv4, nftSet.setNameV4, "ipv4_addr") &
+      createSet(nftSet.ipv6, nftSet.setNameV6, "ipv6_addr") &
+      replaceChain(nginwhoBaseChain()) & nginwhoRules(nftSet):
+    rules["nftables"].add(command)
 
-  if nftAttrs.withV6Set:
-    for command in createSet(nftSet.ipv6, nftSet.setNameV6, "ipv6_addr"):
-      rules["nftables"].add(command)
-
-  if nftAttrs.withNginwhoChain:
-    for command in replaceChain(nginwhoBaseChain()) & nginwhoRules(nftSet):
-      rules["nftables"].add(command)
-
-  if nftAttrs.withInputPolicy:
+  if withInputPolicy:
     rules["nftables"].add(createInputChainPolicy(nftSet.ports))
 
   info("Successfully created nftables rules")
@@ -389,30 +376,23 @@ proc inputChainHasPolicy(nftOutput: JsonNode, ports: seq[int]): bool =
   warn(fmt"{inputChain} chain does not have the required policy")
 
 
-proc requiredChanges*(nftOutput: JsonNode, nftSet: NftSet): NftAttrs =
-  ## Compares the current ruleset with what nginwho needs and returns the missing parts
+proc requiredRules*(nftOutput: JsonNode, nftSet: NftSet): JsonNode =
+  ## Compares the current ruleset with what nginwho needs. Returns all of nginwho's rules
+  ## when anything differs, as nft applies them at once, and nil when nothing does
   let nftOutput = inetFilterOnly(nftOutput)
-  return NftAttrs(
-    withV4Set: setChanged(nftOutput, nftSet.ipv4, nftSet.setNameV4),
-    withV6Set: setChanged(nftOutput, nftSet.ipv6, nftSet.setNameV6),
-    withNginwhoChain: not chainIsCurrent(nftOutput, nginwhoBaseChain(),
-        nginwhoRules(nftSet)),
-    # only the user's own input chain can drop the CDN's traffic
-    withInputPolicy: inputChainExists(nftOutput) and not inputChainHasPolicy(nftOutput, nftSet.ports),
-  )
+  let v4Changed = setChanged(nftOutput, nftSet.ipv4, nftSet.setNameV4)
+  let v6Changed = setChanged(nftOutput, nftSet.ipv6, nftSet.setNameV6)
+  let chainChanged = not chainIsCurrent(nftOutput, nginwhoBaseChain(), nginwhoRules(nftSet))
+  # only the user's own input chain can drop the CDN's traffic. It is never replaced, so the
+  # rule is only added when it is not there, or it would be there twice
+  let withInputPolicy = inputChainExists(nftOutput) and
+      not inputChainHasPolicy(nftOutput, nftSet.ports)
 
-
-proc changesRequired(nftAttrs: NftAttrs): bool =
-  info("Checking if there are any nftables changes required")
-
-  for _, value in nftAttrs.fieldPairs():
-    if value:
-      info("nftables requires changes")
-      return true
+  if v4Changed or v6Changed or chainChanged or withInputPolicy:
+    info("nftables requires changes")
+    return createRules(nftSet, withInputPolicy)
 
   info("No changes to nftables are required")
-
-  return false
 
 
 proc acceptOnly*(nftSet: NftSet) =
@@ -424,10 +404,8 @@ proc acceptOnly*(nftSet: NftSet) =
     warn("No web ports to block, web_ports and quic_ports are both empty")
     return
 
-  let nftAttrs = requiredChanges(getCurrentRules(), nftSet)
-
-  if changesRequired(nftAttrs):
-    let rules = createRules(nftSet, nftAttrs)
+  let rules = requiredRules(getCurrentRules(), nftSet)
+  if not rules.isNil:
     writeRulesAndApply(rules)
 
 
