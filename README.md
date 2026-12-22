@@ -1,4 +1,4 @@
-# nginwho
+# nginwho: know your visitors, trap the bots
 
 <div align="center" style="width: 100%;">
  <img alt="nginwho" src="https://github.com/pouriyajamshidi/nginwho/blob/master/artwork/nginwho.jpeg?raw=true" width="700">
@@ -61,7 +61,7 @@ See what it does with `sudo journalctl -u nginwho -f`, and the numbers with
 
 ## Table of contents
 
-- [nginwho](#nginwho)
+- [nginwho: know your visitors, trap the bots](#nginwho-know-your-visitors-trap-the-bots)
   - [TLDR](#tldr)
   - [Table of contents](#table-of-contents)
   - [What nginwho can do](#what-nginwho-can-do)
