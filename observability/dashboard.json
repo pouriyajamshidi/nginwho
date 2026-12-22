@@ -2599,6 +2599,37 @@
     },
     {
       "type": "logs",
+      "title": "nginwho warnings and errors",
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "{job=\"syslog\"} |= \"nginwho\" |~ `nginwho\\[\\d+\\]: \\[[^\\]]*\\] - (WARN|ERROR): `"
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 146
+      },
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": false,
+        "sortOrder": "Descending"
+      },
+      "id": 51,
+      "description": "What went wrong in nginwho itself, like a trap hit it could not save, a CDN it could not reach or a failed nginx reload. It also says when the trap stops saving hits for the day. Empty is good"
+    },
+    {
+      "type": "logs",
       "title": "Access log",
       "datasource": {
         "type": "loki",
@@ -2618,7 +2649,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 146
+        "y": 154
       },
       "options": {
         "showTime": true,

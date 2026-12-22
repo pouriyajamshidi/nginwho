@@ -62,7 +62,7 @@ The dashboard in `dashboard.json` shows:
   the IPs that went past the 1000 hits a day nginwho saves for one IP
 - **Server**: how much programs wait for the CPU, memory, disk and interrupts, now and over
   time, and how the database grows
-- **Logs**: the access log, live
+- **Logs**: nginwho's own warnings and errors, and the access log, live
 
 ![Top visitors, pages, user agents and referrers](images/who-and-what.png)
 
@@ -349,6 +349,7 @@ These need nothing on your server. Find them in the Grafana Cloud menu.
 | The server rebooted                | `time() - node_boot_time_seconds < 600`                                                          |
 | nginx restarted                    | `sum(resets(nginx_http_requests_total[10m])) > 0`                                                |
 | nginwho restarted                  | `sum(count_over_time({job="syslog"} \|~ "INFO: Starting nginwho$" [10m])) > 0`                   |
+| nginwho had an error               | `sum(count_over_time({job="syslog"} \|~ "nginwho\\[\\d+\\]: \\[[^\\]]*\\] - ERROR: " [10m])) > 0` |
 
 A small blog gets a few hundred requests in 15 minutes and its database grows by less than
 1 MB an hour. One bot once sent 139,000 requests in 15 minutes and grew the database by 90 MB
