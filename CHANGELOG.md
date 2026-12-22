@@ -2,7 +2,7 @@
 
 All notable changes to **nginwho** are listed here.
 
-## [Unreleased]
+## [3.0.0]
 
 ### Added
 
@@ -202,6 +202,7 @@ All notable changes to **nginwho** are listed here.
 
 For older versions, see the git history.
 
+[3.0.0]: https://github.com/pouriyajamshidi/nginwho/compare/v2.4.1...v3.0.0
 [2.4.1]: https://github.com/pouriyajamshidi/nginwho/compare/v2.4.0...v2.4.1
 [2.4.0]: https://github.com/pouriyajamshidi/nginwho/compare/v2.3.1...v2.4.0
 [2.3.1]: https://github.com/pouriyajamshidi/nginwho/compare/v2.3.0...v2.3.1
