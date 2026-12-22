@@ -42,23 +42,26 @@ proc ensureNginxExists*() =
     raise newException(OSError, "nginx command not found")
 
 
-proc testNginxConfig(): int =
+proc testNginxConfig(): bool =
   info("Testing nginx configuration")
 
-  return execCmd("nginx -t")
+  return execCmd("nginx -t") == 0
 
 
-proc reloadNginx*() =
+proc reloadNginx*(): bool =
+  ## Returns whether the config test and the reload both worked
   info("Attempting to soft-reload nginx")
 
-  if testNginxConfig() != 0:
+  if not testNginxConfig():
     error("nginx configuration test failed... Aborting reload")
-    return
+    return false
 
   if execCmd("nginx -s reload") != 0:
     error("nginx process reload failed")
-  else:
-    info("nginx process reloaded successfully")
+    return false
+
+  info("nginx process reloaded successfully")
+  return true
 
 
 proc convertDateFormat(nginxDate: string): string =

@@ -185,6 +185,22 @@ proc populateReverseProxyFile*(filePath: string, cidrs: Cidrs): bool =
     return false
 
 
+proc updateNginx*(configFile: string, cidrs: Cidrs): bool =
+  ## Writes the ranges for nginx and reloads it. Returns whether nginx took them
+  # nginx tests this very file, so it is written before the reload. The etag is left out
+  # until the reload worked, or a failed one would look done, even after a restart
+  var notLoaded = cidrs
+  notLoaded.etag = ""
+  if not populateReverseProxyFile(configFile, notLoaded):
+    return false
+
+  # nginx reload is graceful and does not drop open connections
+  if not reloadNginx():
+    return false
+
+  return populateReverseProxyFile(configFile, cidrs)
+
+
 proc fetchAndProcessIPCidrs*(cdn: Cdn, showRealIPs,
     blockUntrustedCidrs, serve: bool, webPorts: seq[int]) {.async.} =
   ## Fetches the CDN's ranges every six hours. `showRealIPs` writes them for nginx.
@@ -212,9 +228,10 @@ proc fetchAndProcessIPCidrs*(cdn: Cdn, showRealIPs,
     elif showRealIPs:
       let currentEtag = getCurrentEtag()
       if currentEtag != cidrs.etag:
-        # nginx reload is graceful and does not drop open connections
-        if populateReverseProxyFile(cidrFile, cidrs):
-          reloadNginx()
+        if not updateNginx(cidrFile, cidrs):
+          error("Failed updating nginx, trying again in a minute")
+          await sleepAsync(retryMs)
+          continue
       else:
         info(fmt"etag has not changed {currentEtag}")
 

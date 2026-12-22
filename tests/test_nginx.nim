@@ -5,7 +5,7 @@ from std/strutils import contains, count, repeat
 from nginx import Log, parseLogEntry, isStaticAsset, isFromDomain, readNewLines,
     LastRead, offsetAfterLastInserted
 from cdn import Cdn, getCurrentEtag, parseCidrsResponse,
-    populateReverseProxyFile, trustRanges, visitorIP
+    populateReverseProxyFile, trustRanges, updateNginx, visitorIP
 
 let tempDir = getTempDir() / "nginwho_test_nginx"
 createDir(tempDir)
@@ -421,3 +421,25 @@ suite "CDN CIDRs file":
   test "no etag when the file does not exist":
     check getCurrentEtag(tempDir / "missing") == ""
 
+  test "a failed reload leaves a valid file without an etag, so it is tried again":
+    # a fake nginx that fails when it is called with the arguments in NGINX_FAILS_ON
+    let fakeNginx = tempDir / "bin" / "nginx"
+    createDir(fakeNginx.parentDir)
+    writeFile(fakeNginx, "#!/bin/sh\n[ \"$*\" != \"$NGINX_FAILS_ON\" ]\n")
+    setFilePermissions(fakeNginx, {fpUserRead, fpUserExec})
+    let oldPath = getEnv("PATH")
+    putEnv("PATH", fakeNginx.parentDir & ":" & oldPath)
+    defer: putEnv("PATH", oldPath)
+
+    let path = tempDir / "nginwho_reload"
+    let cidrs = parseCidrsResponse(Cloudflare, apiResponse).get
+
+    for failing in ["-t", "-s reload"]:
+      putEnv("NGINX_FAILS_ON", failing)
+      check not updateNginx(path, cidrs)
+      check getCurrentEtag(path) == ""
+      check "set_real_ip_from 173.245.48.0/20;" in readFile(path)
+
+    putEnv("NGINX_FAILS_ON", "")
+    check updateNginx(path, cidrs)
+    check getCurrentEtag(path) == cidrs.etag
