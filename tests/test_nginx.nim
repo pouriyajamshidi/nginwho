@@ -1,6 +1,6 @@
 import std/[unittest, os, json]
 from std/options import isSome, isNone, get
-from std/strutils import contains, count
+from std/strutils import contains, count, repeat
 
 from nginx import Log, parseLogEntry, isStaticAsset, isFromDomain, readNewLines,
     LastRead, offsetAfterLastInserted
@@ -383,6 +383,40 @@ suite "CDN CIDRs file":
     check "set_real_ip_from 151.101.0.0/16;" in content
     check "set_real_ip_from 2a04:4e42::/32;" in content
     check "real_ip_header Fastly-Client-IP;" in content
+
+  test "the file is replaced as a whole, and no temp file is left":
+    let path = tempDir / "nginwho_replaced"
+    writeFile(path, "old ranges")
+    # what a leftover of a crash looks like
+    writeFile(path & ".tmp", "half a file that is longer than nothing".repeat(100))
+    let old = open(path)
+    defer: old.close()
+
+    let cidrs = parseCidrsResponse(Cloudflare, apiResponse).get
+    check populateReverseProxyFile(path, cidrs)
+    check getCurrentEtag(path) == cidrs.etag
+    check "half a file" notin readFile(path)
+    check not fileExists(path & ".tmp")
+    # whoever has the old file open, like nginx, still sees all of it
+    check old.readAll() == "old ranges"
+
+  test "a failed write keeps the old file":
+    let path = tempDir / "nginwho_full"
+    writeFile(path, "old ranges")
+    let cidrs = parseCidrsResponse(Cloudflare, apiResponse).get
+    # every write to /dev/full fails like on a full disk
+    createSymlink("/dev/full", path & ".tmp")
+    check not populateReverseProxyFile(path, cidrs)
+    check readFile(path) == "old ranges"
+    check not symlinkExists(path & ".tmp")
+
+    # the rename fails, as a folder is in the way
+    let folder = tempDir / "nginwho_folder"
+    createDir(folder)
+    check not populateReverseProxyFile(folder, cidrs)
+    check not fileExists(folder & ".tmp")
+    # the temp file can't be made
+    check not populateReverseProxyFile(tempDir / "missing" / "nginwho", cidrs)
 
   test "no etag when the file does not exist":
     check getCurrentEtag(tempDir / "missing") == ""

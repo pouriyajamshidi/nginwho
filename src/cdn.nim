@@ -8,7 +8,7 @@ from std/algorithm import sorted
 from std/hashes import hash
 from std/times import getTime, format
 
-from std/os import fileExists
+from std/os import fileExists, moveFile, tryRemoveFile
 from std/logging import info, error, warn
 
 from nginx import reloadNginx, dateFormat
@@ -154,9 +154,13 @@ proc populateReverseProxyFile*(filePath: string, cidrs: Cidrs): bool =
   info(fmt"Populating CIDRs file in {filePath}")
 
   let now = getTime().format(dateFormat)
+  # renamed over the real file at the end, so a crash halfway can't leave a broken config.
+  # the name must not end in .conf, as nginx configs often include all of those
+  let tempFile = filePath & ".tmp"
 
   try:
-    let file = open(filePath, fmWrite)
+    # no buffer, as an error while writing it out on close, like a full disk, goes unnoticed
+    let file = open(tempFile, fmWrite, bufSize = 0)
     defer: file.close()
 
     file.write("# ", cidrs.cdn.name, " ranges\n")
@@ -173,9 +177,11 @@ proc populateReverseProxyFile*(filePath: string, cidrs: Cidrs): bool =
       file.write("set_real_ip_from ", cidr, ";\n")
 
     file.write("\n\nreal_ip_header ", realIpHeaders[cidrs.cdn], ";\n")
+    moveFile(tempFile, filePath)
     return true
-  except IOError as e:
+  except CatchableError as e:
     error(fmt"Could not write {filePath}: {e.msg}")
+    discard tryRemoveFile(tempFile)
     return false
 
 
