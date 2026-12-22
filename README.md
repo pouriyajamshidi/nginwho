@@ -710,21 +710,22 @@ The five kinds of answer:
 | `login`   | A fake login page. Every try waits 10 to 30 seconds, then says the password was wrong |
 | `bomb`    | A gzip bomb: about 10 MB to send, about 10 GB once the bot unpacks it                 |
 
-- **Bots that come back get a bomb.** After `bomb_after` trapped requests in one day (3 by
-  default), the next one from that IP gets the bomb, if it said it takes gzip. A bot that
-  doesn't, like plain `curl`, gets an endless answer instead, and so does every bot with
-  `bombs = false`. After `max_bombs_a_day` bombs in a day (100 by default, about 1 GB to
-  send), bots get an endless answer too, so no one can make you send terabytes.
+- **Bots that come back get a bomb.** An IP gets one after `bomb_after` trapped requests in one
+  day (3 by default).
+- **Some bots get an endless answer instead of a bomb.** That is any bot that doesn't say it takes
+  gzip, like plain `curl`, and every bot once `max_bombs_a_day` bombs are sent (100 by default,
+  about 1 GB) or with `bombs = false`.
 - **The same bot sees the same file.** Asking twice gives the same fake content, so it looks
   real. Another bot gets different values.
 - **Fake secrets are recorded.** The fake key a bot got is saved with its visit, and so are
   the usernames and passwords sent to a fake login or `xmlrpc.php`. If that key shows up
   somewhere later, you know who took it. The first 1 KB of every trapped POST is saved too,
   so you can see the code a bot hoped to run.
-- **Limits keep your server safe.** At most 200 bots are held at once, each for at most 15
-  minutes. A bot that hangs up frees its place right away. After 1000 hits in a day, an IP is
-  still trapped but no longer saved, and after `max_saved_hits_a_day` hits from all IPs
-  together (100,000 by default), no one is, so a flood from many IPs can't fill your disk.
+- **Only so many bots are held.** At most 200 at once, each for at most 15 minutes. A bot that
+  hangs up frees its place right away.
+- **Only so many hits are saved.** 1000 a day from one IP, and `max_saved_hits_a_day` from all IPs
+  together (100,000 by default), so a flood can't fill your disk. Past that, bots are still
+  trapped.
 
 Gzip bombs only hurt clients that unpack as they read. Go's `net/http` and Python's
 `requests`, which most scanners are built on, get the full 10 GB. `curl --compressed` stops
@@ -746,15 +747,15 @@ so they show up in your reports like any visit. The bots the trap catches are sa
 The lines that do this are in [The nginx config](#the-nginx-config).
 
 > [!NOTE]
-> Behind Cloudflare, the gzip bomb gets through. A bot that asks for gzip gets it as it was
-> sent. A client that accepts zstd, like a browser, gets nothing, since Cloudflare unpacks the
-> bomb on its side to compress it again. Cloudflare tells nginx every visitor takes gzip, so
-> behind it every bot gets the bomb, `curl` too. Most hang up long before it does anything, so
-> `bombs = false` saves a lot of bandwidth and loses little. The trap tells
-> CDNs never to cache what it sends, or a cached bomb would go out to bots the trap never sees.
-> Cloudflare gives up if an answer doesn't start within 100 seconds, so the trap always sends
-> its headers right away. Whether the slow drip arrives byte by byte through Cloudflare, and
-> anything behind Fastly, is not tested yet, so check those before you rely on them.
+> Behind Cloudflare:
+>
+> - Think about `bombs = false`. Cloudflare tells nginx that every visitor takes gzip, so every bot
+>   gets the bomb, `curl` too. Most hang up long before it hurts them, so it mostly costs you
+>   bandwidth.
+> - A client that accepts zstd, like a browser, gets nothing from a bomb, since Cloudflare unpacks
+>   it on its side.
+> - We have not tested if the slow drip arrives byte by byte. Nothing behind Fastly is tested yet
+>   either, so check both before you rely on them.
 
 #### Trapping bots by their name
 
