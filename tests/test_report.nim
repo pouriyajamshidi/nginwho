@@ -16,27 +16,27 @@ tzset()
 
 suite "report table":
   test "columns line up and counts get separators":
-    let lines = formatTable(@["URI"], @[@["/a", "12000"], @["/longer", "3000"]], 20000)
+    let (header, lines) = formatTable(@["URI"], @[@["/a", "12000"], @["/longer", "3000"]], 20000)
+    check header == "#  URI      Requests       %"
     check lines == @[
-      "#  URI      Requests       %",
-      "1  /a         12,000   60.0%  ████████████████████",
-      "2  /longer     3,000   15.0%  █████",
+      ("1  /a         12,000   60.0%  ", "████████████████████"),
+      ("2  /longer     3,000   15.0%  ", "█████"),
     ]
 
   test "long values are cut so the table stays readable":
-    let lines = formatTable(@["User agent"], @[@["x".repeat(80), "1"]], 1)
-    check lines[1] == "1  " & "x".repeat(49) & "…  " & "       1  100.0%  " &
-        "█".repeat(20)
+    let lines = formatTable(@["User agent"], @[@["x".repeat(80), "1"]], 1).lines
+    check lines[0].text == "1  " & "x".repeat(49) & "…  " & "       1  100.0%  "
+    check lines[0].bar == "█".repeat(20)
 
   test "non-ASCII values line up":
     let lines = formatTable(@["URI", "Status"],
-        @[@["/café", "404", "2"], @["/ab", "500", "1"]], 3)
-    check lines[1].startsWith("1  /café  404     ")
-    check lines[2].startsWith("2  /ab    500     ")
+        @[@["/café", "404", "2"], @["/ab", "500", "1"]], 3).lines
+    check lines[0].text.startsWith("1  /café  404     ")
+    check lines[1].text.startsWith("2  /ab    500     ")
 
   test "escape codes saved by bots do not reach the terminal":
-    let lines = formatTable(@["Tried"], @[@["a\x1b[2Jb", "1"]], 1)
-    check lines[1].startsWith("1  a\\x1B[2Jb")
+    let lines = formatTable(@["Tried"], @[@["a\x1b[2Jb", "1"]], 1).lines
+    check lines[0].text.startsWith("1  a\\x1B[2Jb")
 
   test "control characters are shown as the bytes that were sent":
     for (sent, shown) in {
@@ -44,7 +44,7 @@ suite "report table":
       "a\xc2\x9b2Jb": r"a\xC2\x9B2Jb",
       "\xc2\x80 \xc2\x9f": r"\xC2\x80 \xC2\x9F",
     }:
-      check formatTable(@["Tried"], @[@[sent, "1"]], 1)[1].startsWith("1  " & shown & "  ")
+      check formatTable(@["Tried"], @[@[sent, "1"]], 1).lines[0].text.startsWith("1  " & shown & "  ")
 
   test "broken UTF-8 is shown as bytes":
     for (sent, shown) in {
@@ -67,16 +67,16 @@ suite "report table":
       "\xf8\x88\x80\x80\x80": r"\xF8\x88\x80\x80\x80",
       "\xfd\xbf\xbf\xbf\xbf\xbf": r"\xFD\xBF\xBF\xBF\xBF\xBF",
     }:
-      check formatTable(@["Tried"], @[@[sent, "1"]], 1)[1].startsWith("1  " & shown & "  ")
+      check formatTable(@["Tried"], @[@[sent, "1"]], 1).lines[0].text.startsWith("1  " & shown & "  ")
 
   test "good UTF-8 stays as it is":
     # the last ones sit right next to the ones that are not allowed
     for text in ["é…😀", "\u00a0", "\ud7ff", "\ue000", "\ufffd", "\u{10ffff}"]:
-      check formatTable(@["Tried"], @[@[text, "1"]], 1)[1].startsWith("1  " & text & "  ")
+      check formatTable(@["Tried"], @[@[text, "1"]], 1).lines[0].text.startsWith("1  " & text & "  ")
 
   test "long values with broken UTF-8 are cut between characters":
-    let lines = formatTable(@["Tried"], @[@["\x9b" & "é".repeat(80), "1"]], 1)
-    check lines[1].startsWith(r"1  \x9B" & "é".repeat(45) & "…  ")
+    let lines = formatTable(@["Tried"], @[@["\x9b" & "é".repeat(80), "1"]], 1).lines
+    check lines[0].text.startsWith(r"1  \x9B" & "é".repeat(45) & "…  ")
 
   test "totals line up and only show dates when there are some":
     let lines = formatTotals(@[

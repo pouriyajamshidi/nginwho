@@ -3,7 +3,7 @@ from std/terminal import setForegroundColor, resetAttributes, styledWrite,
     styledWriteLine, styleBright, styleUnderscore, fgYellow, fgCyan, fgRed, fgGreen
 from std/strformat import fmt
 from std/strutils import parseInt, repeat, strip, insertSep, align, alignLeft,
-    formatFloat, ffDecimal, rfind, toHex, continuesWith
+    formatFloat, ffDecimal, toHex, continuesWith
 from std/unicode import Rune, runeAt, runeLen, runeSubStr, `$`
 from std/os import fileExists
 from db_connector/db_sqlite import DbConn, Row
@@ -172,8 +172,8 @@ proc fit(text: string, width: int): string =
 
 
 proc formatTable*(columns: seq[string], rows: seq[Row], total: int,
-    countHeader = "Requests"): seq[string] =
-  ## Returns the rows as table lines, starting with the header.
+    countHeader = "Requests"): tuple[header: string, lines: seq[tuple[text, bar: string]]] =
+  ## Returns the header and one line per row. The bar is on its own, so it can get a color.
   ## Every row has one value per column and then its count
   var rows = rows
   for row in rows.mitems:
@@ -195,20 +195,21 @@ proc formatTable*(columns: seq[string], rows: seq[Row], total: int,
   let countWidth = max(countHeader.len, len(insertSep($topCount, ',')))
   let numberWidth = len($rows.len)
 
-  var header = align("#", numberWidth)
+  result.header = align("#", numberWidth)
   for i, column in columns:
-    header &= "  " & fit(column, widths[i])
-  result.add(header & "  " & align(countHeader, countWidth) & "  " & align("%", 6))
+    result.header &= "  " & fit(column, widths[i])
+  result.header &= "  " & align(countHeader, countWidth) & "  " & align("%", 6)
 
   for n, row in rows:
-    var line = align($(n + 1), numberWidth)
+    var text = align($(n + 1), numberWidth)
     for i in 0 ..< columns.len:
-      line &= "  " & fit(row[i], widths[i])
+      text &= "  " & fit(row[i], widths[i])
 
     let percent = if total > 0: counts[n] / total * 100 else: 0.0
+    text &= "  " & align(insertSep($counts[n], ','), countWidth) &
+        "  " & align(percent.formatFloat(ffDecimal, 1) & "%", 6) & "  "
     let bar = "█".repeat(max(1, counts[n] * barWidth div topCount))
-    result.add(line & "  " & align(insertSep($counts[n], ','), countWidth) &
-        "  " & align(percent.formatFloat(ffDecimal, 1) & "%", 6) & "  " & bar)
+    result.lines.add((text, bar))
 
 
 proc formatSeconds*(seconds: int): string =
@@ -250,12 +251,10 @@ proc showResults(db: DbConn, report: Report, num: int, window: TimeWindow) =
     return
 
   let countHeader = if report.isTrap: "Hits" else: "Requests"
-  let lines = formatTable(report.columns, rows, total, countHeader)
-  stdout.styledWriteLine(styleBright, styleUnderscore, "  ", lines[0])
-  for line in lines[1..^1]:
-    # the bar is the last part of the line and has no spaces
-    let barStart = line.rfind("  ") + 2
-    stdout.styledWriteLine("  ", line[0 ..< barStart], fgGreen, line[barStart..^1])
+  let (header, lines) = formatTable(report.columns, rows, total, countHeader)
+  stdout.styledWriteLine(styleBright, styleUnderscore, "  ", header)
+  for (text, bar) in lines:
+    stdout.styledWriteLine("  ", text, fgGreen, bar)
 
 
 proc formatTotals*(totals: seq[tuple[name, value, first,
