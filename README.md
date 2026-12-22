@@ -603,15 +603,21 @@ written to `/etc/nginx`. The server reads the real IP from the CDN's header itse
 
 ### Blocking everyone but your CDN
 
-Every six hours, nginwho gets your CDN's address list and updates your nftables firewall so
-that only those addresses can reach your web ports, over TCP and over UDP for HTTP/3. These
-are 80 and 443, or the ones in `web_ports` and `quic_ports` under `[firewall]`.
-Anyone else is dropped, and the drop is logged with the prefix `NGINWHO_DROPPED_v4` or
-`NGINWHO_DROPPED_v6`, at most 10 times a minute each, so a flood can't fill your logs. If the
-list can't be fetched, for example right after a boot with no network yet, it tries again
-every minute. The rules are also checked every five minutes, so if a firewall reload wipes
-them, they are back soon. This goes on with the last list fetched while the list can't be
-fetched.
+> [!IMPORTANT]
+> This needs root, since it changes the firewall. What nginwho adds only drops traffic to your web
+> ports, so SSH and everything else stay as your own rules have them.
+
+nginwho gets your CDN's address list and sets up nftables so that only those addresses can reach
+your web ports, over TCP and over UDP for HTTP/3. These are 80 and 443, or the ones in `web_ports`
+and `quic_ports` under `[firewall]`.
+
+- **The list is updated every six hours.** If it can't be fetched, like right after a boot with no
+  network yet, nginwho tries again every minute.
+- **The rules are checked every five minutes.** If a firewall reload wipes them, they are back
+  soon.
+- **Drops are logged** with the prefix `NGINWHO_DROPPED_v4` or `NGINWHO_DROPPED_v6`, at most 10
+  times a minute each, so a flood can't fill your logs.
+- **If something goes wrong with nftables,** nginwho logs it and keeps the other features running.
 
 nginwho does not touch the rules you already have. It only adds its own parts next to them:
 
@@ -621,55 +627,38 @@ nginwho does not touch the rules you already have. It only adds its own parts ne
 - One rule in your `input` chain that lets the web ports in, only if you have that chain and
   the rule is not there yet. Without it your own rules could drop the CDN's traffic.
 
-Nothing is written when nothing changed. When something did, like a new address of the CDN,
-nginwho writes its sets and its chain again, all at once, so nothing gets through in between.
-The packet counters in the chain start at zero again then.
-The `nginwho` chain is nginwho's alone, so don't put your own rules in it: they are removed
-when nginwho updates it. When you switch CDN, the old CDN's rules there are replaced so they
-don't block the new one.
-
-> [!IMPORTANT]
-> This needs root, since it changes the firewall.
-
-> [!IMPORTANT]
-> A firewall mistake can lock you out of your server. What nginwho adds only drops traffic to
-> the web ports, so SSH and everything else stay as your own rules have them.
-
-If something goes wrong with nftables, nginwho logs it and keeps the other features running.
+Don't put your own rules in the `nginwho` chain. When something changes, like a new address of the
+CDN, nginwho writes the whole chain again. Your rules there would be gone, and its packet counters
+start at zero.
 
 ### Locking down your server
 
-With `lockdown` on, nginwho adds a chain called `nginwho_input` to the `inet filter` table. It
-drops everything coming in, except:
+> [!IMPORTANT]
+> A wrong SSH port locks you out. Your open SSH session stays up, so check that a new one gets in
+> before you close it.
 
-- Traffic from the server to itself, like nginx sending bots to the trap.
-- Replies to connections the server made, like DNS lookups and updates.
-- The ICMPv6 messages IPv6 needs to find the router and its neighbours. Ping is dropped.
-- DHCPv6 replies, so the server keeps its IPv6 address.
+With `lockdown` on, nginwho drops everything coming in, except:
+
 - SSH on `ssh_port`.
 - The ports in `web_ports`, 80 and 443 by default, over TCP. With `block_untrusted_cidrs` on
   too, only your CDN gets to them.
 - The ports in `quic_ports` over UDP, for HTTP/3 (QUIC). None by default, so add
   `quic_ports = 443` if nginx serves HTTP/3. The built-in server does not speak HTTP/3.
+- Traffic from the server to itself, like nginx sending bots to the trap.
+- Replies to connections the server made, like DNS lookups and updates.
+- What IPv6 needs to work: the ICMPv6 messages that find the router and its neighbours, and
+  DHCPv6 replies. Ping is dropped.
 
-The rest is dropped and logged with the prefix `NGINWHO_INPUT_DROPPED`, at most 10 times a
-minute. Like the CDN rules, the chain is checked every five minutes and put back if a firewall
-reload wipes it.
+**Set `ssh_port` yourself if you can.** Without it, nginwho uses the ports `sshd` listens on. It
+can't see them when systemd starts SSH through `ssh.socket`, like on newer Ubuntu. With no SSH port
+known, nginwho logs an error and does not lock down at all, so a guess never locks you out.
 
-The chain is nginwho's alone, and your own rules stay as they are. But a packet has to get
-through every chain, so a port you open in your own `input` chain is still dropped by
-`nginwho_input`. Anything else that needs to be reached from outside, like a VPN, stops
-working. If your site, or the [built-in server](#serving-your-site-without-nginx), is on other
-ports, list them in `web_ports`.
+**Anything else you need from outside stops working,** like a VPN. The rules are in nginwho's own
+chain, `nginwho_input` in the `inet filter` table. Your own rules stay as they are, but a packet has
+to get through every chain, so a port you open in your own `input` chain is still dropped.
 
-When `ssh_port` is not set, nginwho uses the ports `sshd` listens on, except those only the
-server itself can reach. It can't see them when systemd starts SSH through `ssh.socket`, like
-on newer Ubuntu, so set `ssh_port` there. With no SSH port known, nginwho does not lock down at
-all and logs an error, so a guess never locks you out.
-
-> [!IMPORTANT]
-> A wrong SSH port locks you out. Your open SSH session stays up, since it is a reply to a
-> connection that already exists, so check that a new SSH session gets in before you close it.
+Drops are logged with the prefix `NGINWHO_INPUT_DROPPED`, at most 10 times a minute. Like the CDN
+rules, the chain is checked every five minutes and put back if a firewall reload wipes it.
 
 To undo it, set `lockdown = false`, then restart nginwho and remove the chain:
 
