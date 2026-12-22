@@ -336,25 +336,16 @@ proc createRules*(nftSet: NftSet, nftAttrs: NftAttrs): JsonNode =
   return rules
 
 
-proc setExists(nftOutput: JsonNode, setName: string): bool =
-  info(fmt"Checking nftables {setName} Set existence")
-
-  for node in nftOutput:
-    if node{"set", "name"}.getStr() == setName:
-      info(fmt"Found nftables {setName} Set")
-      return true
-
-  warn(fmt"Set {setName} does not exist")
-
-
 proc setChanged(nftOutput: JsonNode, newCidrs: seq[string],
     setName: string): bool =
   info(fmt"Checking nftables {setName} Set for changes")
 
+  var exists = false
   var currentSets = newSeq[string]()
 
   for node in nftOutput:
     if node{"set", "name"}.getStr() == setName:
+      exists = true
       # an empty Set has no elem at all
       for elem in node["set"]{"elem"}.getElems():
         # nft lists single addresses like 1.2.3.4/32 as a plain string
@@ -365,6 +356,10 @@ proc setChanged(nftOutput: JsonNode, newCidrs: seq[string],
         let length = elem["prefix"]["len"].getInt()
         let addressAndLen = fmt"{address}/{length}"
         currentSets.add(addressAndLen)
+
+  if not exists:
+    warn(fmt"Set {setName} does not exist")
+    return true
 
   if sorted(currentSets) == sorted(newCidrs):
     info(fmt"Set {setName} Set has not changed")
@@ -408,10 +403,8 @@ proc requiredChanges*(nftOutput: JsonNode, nftSet: NftSet): NftAttrs =
   ## Compares the current ruleset with what nginwho needs and returns the missing parts
   let nftOutput = inetFilterOnly(nftOutput)
   return NftAttrs(
-    withV4Set: not setExists(nftOutput, nftSet.setNameV4) or
-        setChanged(nftOutput, nftSet.ipv4, nftSet.setNameV4),
-    withV6Set: not setExists(nftOutput, nftSet.setNameV6) or
-        setChanged(nftOutput, nftSet.ipv6, nftSet.setNameV6),
+    withV4Set: setChanged(nftOutput, nftSet.ipv4, nftSet.setNameV4),
+    withV6Set: setChanged(nftOutput, nftSet.ipv6, nftSet.setNameV6),
     withNginwhoChain: not chainIsCurrent(nftOutput, nginwhoBaseChain(),
         nginwhoRules(nftSet)),
     withInputChain: not inputChainExists(nftOutput),
