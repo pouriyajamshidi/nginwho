@@ -37,13 +37,17 @@ All notable changes to **nginwho** are listed here.
 - An nftables error is logged and no longer stops nginwho, so log collection, the trap and the server keep running.
 - The database moved from `/var/log/nginwho.db` to `/var/lib/nginwho/nginwho.db`, where program data belongs on Linux. If `/var/log/nginwho.db` exists and the new one does not, nginwho keeps using the old one and warns you to move it. A `path` set in the config file or `--dbPath` is used as is.
 - Dates are saved in the `nginwho` table as unix seconds instead of in their own `dates` table. Nearly every log has its own date, so that table and its index were bigger than the logs themselves. A real 90.7 MB database went down to 54.9 MB.
+- Dates are saved in UTC. Before, local time was saved as if it was UTC, so an hour came twice or went missing when the clock changed. Dates already saved are converted once, read as local time of the machine that opens the database, so do the upgrade on the server itself. Reports still show local time.
+- Status codes and response sizes are saved as numbers in the `nginwho` table instead of in their own tables, so saving a log takes less work. An old value that was not a number becomes 0, and a new log line with one is kept whole as a non-default log.
 - Inserting logs is about 35% faster, and time window reports are as fast or faster.
-- Existing databases are upgraded once on start or when running `--report`, then vacuumed so the file shrinks. This takes a few seconds on big databases. Older versions can't read an upgraded database, so keep a backup if you may go back.
+- Existing databases are upgraded once on start or when running `--report`, then vacuumed so the file shrinks. This takes a few seconds, or about half a minute with millions of visits. Older versions can't read an upgraded database, so keep a backup if you may go back.
 - A flag value after a space, like `--omitReferrer example.com`, stops nginwho with an error. Before, the value was quietly ignored, so the flag did nothing or `--logPath` fell back to the default log. Give values with `=` or `:`, like `--omitReferrer=example.com`.
 - An unknown flag stops nginwho with an error. Before, a typo like `--blockUntrustedCidr` was ignored, and nginwho started with the firewall open.
 - `nginwho.service` makes `/var/lib/nginwho` `0755` instead of `0700`, so a monitoring tool like Grafana Alloy can see how big the database is.
+- `nginwho.service` runs with the `adm` group and makes `/var/log/nginwho` `0750`, so only root and that group, like Grafana Alloy, can read the log of `--serve`.
 - `nginwho.service` locks nginwho down further, along with the `nft`, `nginx` and `ss` commands it runs: no kernel modules, devices, kernel settings, clock or hostname changes, setuid files or namespaces, and only the system calls a normal service needs. `systemd-analyze security nginwho` goes from 8.8 to 4.0.
 - `--blockUntrustedCidrs` creates the `inet filter` table when there is none. Before, it stopped with an example to start from, and took any `inet` table, like one from firewalld, for `inet filter`.
+- `--blockUntrustedCidrs` no longer creates an `input` chain in nftables when there is none, as it accepted everything and did nothing. One made by an older version stays. When anything in its rules changed, nginwho writes all its Sets and its `nginwho` chain again at once, which sets the chain's packet counters back to zero.
 - `--omitReferrer` (`omit_referrer`) only drops referrers from that domain and its subdomains. Before, it matched anywhere in the referrer, so a search like `google.com/search?q=example.com` was dropped too.
 - Only fonts, scripts and styles that were served are skipped, and the query is no longer part of the check. Before, `/.env?x=.js` was never saved, and neither was a 404 on `/config.js`.
 - nginwho needs Nim 2.4.0 or newer to build. With it, fetching the CDN ranges checks that the HTTPS certificate is for that host. Before, any valid certificate for any host was accepted.
@@ -73,6 +77,7 @@ All notable changes to **nginwho** are listed here.
 - The CDN's ranges are checked before they are written to `/etc/nginx/nginwho`. Before, one bad range from the API broke the nginx config. The file is also replaced in one go, so a crash or a full disk halfway can't leave a broken one.
 - Log lines that can't be read are not counted again on every restart. nginwho now saves how far it read the log.
 - Reports show every control character and broken UTF-8 as `\xNN`. Before, some that a terminal can read as escape codes, like `\x9B`, were printed as they were.
+- A database error while nginwho looked up where it stopped reading the log made it count the whole log again. It is now logged as a database error and tried again.
 
 ## [2.4.1]
 
