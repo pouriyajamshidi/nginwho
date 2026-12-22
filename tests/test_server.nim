@@ -122,6 +122,7 @@ suite "server":
       etag = response.split("ETag: ")[1].split("\r\n")[0]
       sameDate = "If-Modified-Since: " & response.split("Last-Modified: ")[1].split("\r\n")[0] & "\r\n"
     check get("/style.css", "If-None-Match: " & etag & "\r\n").startsWith("HTTP/1.1 304")
+    check get("/style.css", "If-None-Match: W/" & etag & "\r\n").startsWith("HTTP/1.1 304")
     check get("/style.css", sameDate).startsWith("HTTP/1.1 304")
     # a file that changed twice in the same second has the same date but another etag
     check get("/style.css", "If-None-Match: \"old\"\r\n" & sameDate).startsWith("HTTP/1.1 200")
