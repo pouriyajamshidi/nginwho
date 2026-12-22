@@ -223,7 +223,13 @@ proc processAndRecordLogs(args: Args) {.async.} =
         file = open(args.logPath)
         # skip the lines saved before a restart. a new log has none of them,
         # so this starts from the beginning
-        offset = offsetAfterLastInserted(file, lastRow, lastRead)
+        try:
+          offset = offsetAfterLastInserted(file, lastRow, lastRead)
+        except IOError:
+          # close it, so the next try looks up the offset again instead of using an old one
+          file.close()
+          file = nil
+          raise
 
       size = getFileInfo(file).size
       # truncated, or rotated and the old file is read to its end. start over with the file at the path

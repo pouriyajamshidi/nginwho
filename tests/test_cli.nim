@@ -2,13 +2,16 @@
 
 import std/[unittest, os]
 from std/osproc import execCmdEx, startProcess, terminate, waitForExit, close,
-    running, outputStream
+    running, outputStream, processID
 from std/streams import readAll
-from std/strutils import splitLines, strip, contains, startsWith, split
+from std/strutils import splitLines, strip, contains, startsWith, endsWith,
+    split, count
 from std/httpclient import newHttpClient, getContent, close
 from db_connector/db_sqlite import open, close, exec, getValue, sql
 
 from nginwho import version, maintainer
+from database import createTables, insertLogs
+from nginx import LastRead, parseLogEntry
 
 let tempDir = getTempDir() / "nginwho_test_cli"
 let binary = tempDir / "nginwho"
@@ -185,6 +188,38 @@ suite "cli":
     check "Could not get the last saved log from the database: no such column: line" in output
     check "Could not read" notin output
     check db.getValue(sql"SELECT COUNT(*) FROM nginwho") == "3"
+    db.close()
+
+  test "a read error while looking up the last saved log is tried again":
+    let logPath = tempDir / "read_error.log"
+    let dbPath = tempDir / "read_error.db"
+    let line = "1.1.1.1 - - [13/Sep/2026:10:00:00 +0000] \"GET / HTTP/1.1\" 200 1 \"-\" \"curl/8.0\""
+    let db = open(dbPath, "", "", "")
+    createTables(db)
+    check insertLogs(db, @[parseLogEntry(line, "")], LastRead(offset: line.len + 1, line: line))
+
+    # this file can be opened, but reading the start of it is an error
+    createSymlink("/proc/self/mem", logPath)
+    let p = startProcess(binary, args = ["--config=" & tempDir / "none.conf", "--processNginxLogs",
+        "--interval=1", "--logPath=" & logPath, "--dbPath=" & dbPath])
+    sleep(2500)
+    var openLogs = 0
+    for fd in walkDir("/proc" / $p.processID / "fd"):
+      if expandSymlink(fd.path).endsWith("/mem"):
+        openLogs += 1
+    # each failed try closed the file again
+    check openLogs == 0
+
+    # once the log can be read again, only the new line is saved
+    removeFile(logPath)
+    writeFile(logPath, line & "\n" & line & "\n")
+    sleep(2000)
+    p.terminate()
+    discard p.waitForExit()
+    let output = p.outputStream.readAll()
+    p.close()
+    check output.count("Could not read " & logPath) >= 2
+    check db.getValue(sql"SELECT COUNT(*) FROM nginwho") == "2"
     db.close()
 
   test "only the user and group of nginwho can read the log and folder --serve creates":
