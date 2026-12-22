@@ -515,10 +515,11 @@ proc finishTrapHit*(db: DbConn, id: int64, bytesSent, seconds: int,
 
 
 proc getTopTrappedIPs*(db: DbConn, num: int, since = ""): seq[Row] =
-  ## The busiest bots, with how many seconds they were held. Last column is the hit count
+  ## The busiest bots, with how many seconds they were held and how many user agents they
+  ## used. Last column is the hit count
   info(fmt"Getting top {num} trapped IPs")
   return db.getAllRows(sql(fmt"""
-    SELECT remote_ip, SUM(seconds), COUNT(*) AS hits
+    SELECT remote_ip, SUM(seconds), COUNT(DISTINCT user_agent), COUNT(*) AS hits
     FROM trap_hits
     WHERE date >= {toUnixOrAll}
     GROUP BY remote_ip
@@ -558,6 +559,18 @@ proc getTrappedCredentials*(db: DbConn, num: int, since = ""): seq[Row] =
     WHERE date >= {toUnixOrAll} AND detail LIKE 'tried %'
     GROUP BY remote_ip, detail
     ORDER BY hits DESC, remote_ip
+    LIMIT ?"""), since, num)
+
+
+proc getTopTrappedAgents*(db: DbConn, num: int, since = ""): seq[Row] =
+  ## The user agents of the bots, and how many IPs used each one
+  info(fmt"Getting top {num} trapped user agents")
+  return db.getAllRows(sql(fmt"""
+    SELECT user_agent, COUNT(DISTINCT remote_ip), COUNT(*) AS hits
+    FROM trap_hits
+    WHERE date >= {toUnixOrAll}
+    GROUP BY user_agent
+    ORDER BY hits DESC, user_agent
     LIMIT ?"""), since, num)
 
 

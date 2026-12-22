@@ -17,7 +17,7 @@ from trap import TrapConfig, Tactic, classify, trap, findAgent, countHit,
     submittedCredentials, loadTemplates
 from database import TrapHit, getDbConnection, createTables, insertTrapHit, finishTrapHit,
     getTopTrappedIPs, getTopTraps, getTopTrappedURIs, getTrappedCredentials,
-    getTopTrappedBodies, getTrapTotals
+    getTopTrappedBodies, getTopTrappedAgents, getTrapTotals
 
 # not UTC, so saving the local time of a hit shows. written out so it works without tzdata
 putEnv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3")
@@ -347,6 +347,16 @@ suite "trap hits":
       requestURI: "/.env", userAgent: "x", trap: "env", tactic: "drip"))
     db.finishTrapHit(id2, 10, 1, "AKIAEXAMPLE")
     check getTrappedCredentials(db, 10).len == 1
+
+  test "a bot that changes its user agent shows, and so do the IPs behind a user agent":
+    let db = newDb()
+    for (ip, agent) in [("1.1.1.1", "GPTBot"), ("1.1.1.1", "Googlebot"),
+        ("1.1.1.1", "Googlebot"), ("2.2.2.2", "Googlebot")]:
+      let id = db.insertTrapHit(TrapHit(date: "2026-09-22 10:00:00", remoteIP: ip,
+        httpMethod: "GET", requestURI: "/.env", userAgent: agent, trap: "env", tactic: "drip"))
+      db.finishTrapHit(id, 10, 5, "")
+    check getTopTrappedIPs(db, 10) == @[@["1.1.1.1", "15", "2", "3"], @["2.2.2.2", "5", "1", "1"]]
+    check getTopTrappedAgents(db, 10) == @[@["Googlebot", "2", "3"], @["GPTBot", "1", "1"]]
 
   test "what bots sent is reported, without the logins and the empty ones":
     let db = newDb()

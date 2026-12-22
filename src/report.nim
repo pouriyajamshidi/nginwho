@@ -14,7 +14,7 @@ from database import getDbConnection, closeDbConnection, createTables,
         getTopReferrers, getTopUserAgents, getNonDefaults,
     getTotalRequests, getTotalNonDefaults, getSpan,
     getTopTrappedIPs, getTopTraps, getTopTrappedURIs, getTrappedCredentials,
-    getTopTrappedBodies, getTrapTotals
+    getTopTrappedBodies, getTopTrappedAgents, getTrapTotals
 
 
 const
@@ -47,8 +47,8 @@ let reports = [
   Report(name: "Top non-defaults", columns: @["Log line"],
       query: getNonDefaults, allTimeOnly: true),
   # trap reports: who probed us and what we did to them
-  Report(name: "Trap: top attackers", columns: @["IP address", timeWasted],
-      query: getTopTrappedIPs, isTrap: true),
+  Report(name: "Trap: top attackers", columns: @["IP address", timeWasted,
+      "User agents"], query: getTopTrappedIPs, isTrap: true),
   Report(name: "Trap: what they wanted", columns: @["Target", "Tactic",
       timeWasted], query: getTopTraps, isTrap: true),
   Report(name: "Trap: top probed paths", columns: @["URI", "Target"],
@@ -57,6 +57,9 @@ let reports = [
       "Credentials"], query: getTrappedCredentials, isTrap: true),
   Report(name: "Trap: what they sent", columns: @["Sent", "URI"],
       query: getTopTrappedBodies, isTrap: true, maxWidth: 80),
+  # wide, as the name of a bot is often at the end of its user agent
+  Report(name: "Trap: top user agents", columns: @["User agent", "IPs"],
+      query: getTopTrappedAgents, isTrap: true, maxWidth: 150),
 ]
 
 # a zero duration means all time

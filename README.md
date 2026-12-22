@@ -895,6 +895,7 @@ This opens a menu. Pick a report by its number and say how many rows you want:
   9) Trap: top probed paths
   10) Trap: credentials tried
   11) Trap: what they sent
+  12) Trap: top user agents
   t) Database totals (all time)
   w) Change time window (now: last 30 days)
   q) Quit
@@ -925,6 +926,9 @@ The trap reports show how long each bot was held. For example, "what they wanted
 a normal page, which only bots send to a static site. The title of each trap
 report also shows how much bot time the trap wasted in the chosen time window, like
 `(9,412 trap hits, 41h 7m of bot time wasted)`.
+
+"Top attackers" also shows how many user agents each IP used. An IP with many of them is most
+likely faking them, like a scanner that says it is Googlebot and then GPTBot.
 
 "What they sent" shows the start of the POST bodies, like the code a bot hoped to run. The first
 1 KB of each is in the `body` column of the `trap_hits` table.
