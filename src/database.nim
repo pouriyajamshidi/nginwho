@@ -394,12 +394,7 @@ proc normalizeNginwhoTable(db: DbConn, logs: seq[Log]) =
 
 proc insertLogs*(db: DbConn, logs: seq[Log]): bool =
   ## Returns false when the insert failed and nothing was saved
-  let logsLen = logs.len
-  if logsLen < 1:
-    warn("No logs received")
-    return true
-
-  info(fmt"Inserting {logsLen} logs into database")
+  info(fmt"Inserting {logs.len} logs into database")
 
   var
     remoteIPs: seq[string]
@@ -444,7 +439,7 @@ proc insertLogs*(db: DbConn, logs: seq[Log]): bool =
     # without a rollback the transaction stays open and every next insert fails
     # tryExec because there is no transaction to roll back when BEGIN itself failed
     discard db.tryExec(sql"ROLLBACK")
-    error(fmt"Failed inserting {logsLen} logs, rolled back: {e.msg}")
+    error(fmt"Failed inserting {logs.len} logs, rolled back: {e.msg}")
 
 
 proc insertTrapHit*(db: DbConn, hit: TrapHit): int64 =
