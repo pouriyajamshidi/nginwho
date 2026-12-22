@@ -654,6 +654,21 @@ proc trapFor(req: Request, agent: Option[Agent], miss: bool): Trap =
     result = listedAgent
 
 
+proc saveHit(db: DbConn, req: Request, ip: string, trap: Trap, tactic: Tactic,
+    body: string): int64 =
+  ## Saves who tried what, and returns the id to fill in the rest with finishTrapHit
+  return db.insertTrapHit(TrapHit(
+    date: now().utc.format(dateFormat),
+    remoteIP: ip,
+    httpMethod: req.httpMethod,
+    requestURI: substr(req.path & req.query, 0, maxSavedBytes - 1),
+    userAgent: substr(req.header("User-Agent"), 0, maxSavedBytes - 1),
+    trap: $trap,
+    tactic: $tactic,
+    body: substr(body, 0, maxSavedBytes - 1),
+  ))
+
+
 proc trapRequest(client: AsyncSocket, req: Request, ip: string, cfg: TrapConfig,
     db: DbConn, miss: bool): Future[bool] {.async.} =
   ## Plays with the bot when the request is a probe we could not serve (`miss`), or
@@ -691,16 +706,7 @@ proc trapRequest(client: AsyncSocket, req: Request, ip: string, cfg: TrapConfig,
 
   # the hit is saved before the trap starts, so we know who tried what right away.
   # a slow drip can hold a bot that already hung up for a long time before a send fails
-  let id = if not save: -1'i64 else: db.insertTrapHit(TrapHit(
-    date: now().utc.format(dateFormat),
-    remoteIP: ip,
-    httpMethod: req.httpMethod,
-    requestURI: substr(req.path & req.query, 0, maxSavedBytes - 1),
-    userAgent: substr(req.header("User-Agent"), 0, maxSavedBytes - 1),
-    trap: $trap,
-    tactic: $tactic,
-    body: substr(body, 0, maxSavedBytes - 1),
-  ))
+  let id = if save: db.saveHit(req, ip, trap, tactic, body) else: -1
 
   let played = Played(detail: submittedCredentials(body))
   try:
