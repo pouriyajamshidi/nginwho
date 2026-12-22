@@ -471,7 +471,9 @@ proc classify*(path: string, query = ""): Trap =
               "php_info", "php-info", "artisan", "debugbar", "livewire", "telescope",
               # Joomla
               "/plugins/editors", "/media/system/", "/language/en-gb"]):
-    return phpFile
+    # the query can tell more, like /index.php?rest_route=/wp/v2/users for WordPress
+    let fromQuery = classifyQuery(query)
+    return if fromQuery != noTrap: fromQuery else: phpFile
   if p.anyOf(["config", "settings", "application.yml", "application.properties",
               # not just "docker", which is also a tag on a blog
               ".docker", "/dockerfile.", "docker-compose.",

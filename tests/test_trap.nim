@@ -157,6 +157,13 @@ suite "classify":
     check $classify("/posts/hello/", "?_hsenc=p2ANqtz-abc&utm_medium=email") == "none"
     check $classify("/posts/hello/", "?ref=example.com") == "none"
 
+  test "the query of a .php file says what they wanted, when it probes":
+    check $classify("/index.php", "?rest_route=/wp/v2/users&_fields=slug") == "wordpress"
+    check $classify("/index.php", "?rest_route=%2Fwp%2Fv2%2Fusers") == "wordpress"
+    check $classify("/index.php", "?-d+auto_prepend_file%3dphp://input") == "rce"
+    check $classify("/index.php", "?option=com_jce") == "php"
+    check $classify("/index.php") == "php"
+
   test "innocent paths are not trapped":
     check $classify("/") == "none"
     check $classify("/posts/hello") == "none"
