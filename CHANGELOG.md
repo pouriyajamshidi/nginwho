@@ -73,8 +73,6 @@ All notable changes to **nginwho** are listed here.
 - `--showRealIps` and `--blockUntrustedCidrs` stopped updating when the CDN's API sent part of its answer and then went quiet, and the firewall rules were no longer checked. The whole answer has 10 seconds now, and a slow one is tried again after a minute.
 - When the nginx log was rotated, the lines written to it since the last read were never saved, up to `--interval` seconds of visits on every rotation. The old log is now read to its end before moving to the new one.
 - Any other log line missing a field the database needs, like the two above, is saved as a non-default log, so it can't break the insert of the logs read with it.
-- With `--serve`, a file the server may not read closed the connection with no answer and no log line. It gets a 403 now, like nginx.
-- The trap's endless `.git` answer named a new random branch on each line. Tools like git-dumper asked for every branch they saw, each of those got more names, and one bot made 4.5 million requests in a night that filled the database. The answer now repeats a few branch names, so the tool runs out of new ones.
 - A failed nginx reload is tried again after a minute, also after a restart of nginwho. Before, nginx kept the old CDN ranges until the CDN changed them again.
 - The CDN's ranges are checked before they are written to `/etc/nginx/nginwho`. Before, one bad range from the API broke the nginx config. The file is also replaced in one go, so a crash or a full disk halfway can't leave a broken one.
 - Log lines that can't be read are not counted again on every restart. nginwho now saves how far it read the log.
