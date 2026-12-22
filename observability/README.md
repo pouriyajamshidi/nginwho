@@ -20,7 +20,7 @@ your system and one command removes it all.
     - [Stop and remove it](#stop-and-remove-it)
     - [How the test setup works](#how-the-test-setup-works)
   - [Set it up on your server](#set-it-up-on-your-server)
-    - [1. Let Alloy see the database size](#1-let-alloy-see-the-database-size)
+    - [1. Let Alloy see the database size and the log](#1-let-alloy-see-the-database-size-and-the-log)
     - [2. Install Alloy and give it the config](#2-install-alloy-and-give-it-the-config)
     - [3. Get the country data](#3-get-the-country-data)
     - [4. nginx metrics (optional)](#4-nginx-metrics-optional)
@@ -189,10 +189,11 @@ A few things differ from a real server:
 These steps are for Debian and Ubuntu, with nginwho already running as a service. Run them
 from this folder.
 
-### 1. Let Alloy see the database size
+### 1. Let Alloy see the database size and the log
 
 The `nginwho.service` in this repository lets other users see that the database exists,
-while only root can read it. If yours has `StateDirectoryMode=0700`, update it:
+while only root can read it. It also lets the `adm` group read the log of `--serve`, which
+Alloy needs. If yours has `StateDirectoryMode=0700` or no `Group=adm`, update it:
 
 ```bash
 sudo install -m 644 ../nginwho.service -D -t /etc/systemd/system/ &&
@@ -307,6 +308,8 @@ sudo -u alloy head -1 /var/log/syslog &&
 sudo -u alloy ls /var/lib/nginwho > /dev/null &&
 systemctl status alloy --no-pager
 ```
+
+With `--serve`, check `/var/log/nginwho/access.log` instead of nginx's log.
 
 If reading a log fails, add Alloy to the group and restart it:
 
