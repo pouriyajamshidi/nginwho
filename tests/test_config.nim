@@ -152,6 +152,21 @@ bytespider
       except ValueError as e:
         check e.msg == message
 
+  test "a setting without a value raises, naming the key and its section":
+    for (content, message) in [
+        ("[firewall]\nlockdown\n", "No value for lockdown in [firewall]"),
+        ("[firewall]\nlockdown\nssh_port = 22\n", "No value for lockdown in [firewall]"),
+        ("[firewall]\nlockdown = \"\"\n", "No value for lockdown in [firewall]"),
+        ("[server]\ncert = \"\"\n", "No value for cert in [server]"),
+        # the last one counts
+        ("[firewall]\nlockdown = true\nlockdown\n", "No value for lockdown in [firewall]")]:
+      try:
+        discard read(content)
+        checkpoint(content)
+        fail()
+      except ValueError as e:
+        check e.msg == message
+
   test "a syntax error raises, naming the file and the line":
     for (content, line) in [
         # a missing bracket
@@ -181,7 +196,6 @@ bytespider
 [logs]
 omit_referrer = "https://a.com" # another one
 [server]
-cert = ""
 root: /srv/site
 key =
   /a.key
@@ -195,7 +209,6 @@ enabled = true
 lockdown = true
 """)
     check args.omitReferrer == "https://a.com"
-    check args.cert == ""
     check args.root == "/srv/site"
     check args.key == "/a.key"
     check args.port == 9090

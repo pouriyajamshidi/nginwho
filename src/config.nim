@@ -95,15 +95,20 @@ proc atLeast(min: int): proc (value: string): int =
 
 
 proc getString(config: var Config, section, key: string, fallback: string): string =
+  ## A missing key keeps `fallback`, one without a value raises ValueError.
   ## Takes the key out of `config`, so the keys left at the end are the unknown ones
-  let value = config.getSectionValue(section, key)
+  if not (config.hasKey(section) and config[section].hasKey(key)):
+    return fallback
+  result = config.getSectionValue(section, key)
   config.delSectionKey(section, key)
-  return if value == "": fallback else: value
+  # a bare lockdown, with no = true, must not leave the firewall open
+  if result == "":
+    raise newException(ValueError, fmt"No value for {key} in [{section}]")
 
 
 proc get[T](config: var Config, section, key: string, fallback: T, parse: proc (
     value: string): T): T =
-  ## Parses the value with `parse`. A missing value keeps `fallback`, a bad one raises ValueError
+  ## Parses the value with `parse`. A missing key keeps `fallback`, a bad value raises ValueError
   let value = config.getString(section, key, "")
   if value == "":
     return fallback
@@ -137,7 +142,7 @@ proc checkSyntax(text, path: string) =
 proc readConfigFile*(path: string, args: var Args) =
   ## Fills `args` from the config file. A missing file is fine, the defaults stand.
   ## Raises IOError when the file can't be read, and ValueError on a syntax error,
-  ## a bad value or an unknown key
+  ## a bad or missing value, or an unknown key
   if not fileExists(path):
     return
 
