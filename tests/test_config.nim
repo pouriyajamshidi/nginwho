@@ -1,5 +1,5 @@
 import std/[unittest, os, options]
-from std/strutils import splitLines, strip, split, contains, allCharsInSet
+from std/strutils import splitLines, strip, split, contains, startsWith, allCharsInSet
 
 from config import Args, readConfigFile
 from cdn import Cdn
@@ -151,6 +151,58 @@ bytespider
         fail()
       except ValueError as e:
         check e.msg == message
+
+  test "a syntax error raises, naming the file and the line":
+    for (content, line) in [
+        # a missing bracket
+        ("[firewal\nlockdown = true\n", 1),
+        ("# mine\n\n[firewal\n\n# close it\nlockdown = true\n", 3),
+        # a colon without quotes
+        ("[logs]\nomit_referrer = https://a.com\n[firewall]\nlockdown = true\n", 2),
+        # an empty value takes the next word as its value, so the error is at the = after it
+        ("[server]\ncert =\nkey = /a.key\n[firewall]\nlockdown = true\n", 3),
+        ("[server]\ncert =\n\n[firewall]\nlockdown = true\n", 2),
+        ("[server]\ncert =\n", 2),
+        # a missing quote
+        ("[server]\ncert = \"/a.pem\n[firewall]\nlockdown = true\n", 2),
+        # lines that end the Windows way
+        ("[logs]\r\nprocess = true\r\n[firewal\r\nlockdown = true\r\n", 3)]:
+      try:
+        discard read(content)
+        checkpoint(content)
+        fail()
+      except ValueError as e:
+        checkpoint(content)
+        check e.msg.startsWith("Syntax error on line " & $line & " of " & tempDir / "nginwho.conf")
+
+  test "quotes, comments, colons and settings given twice are read":
+    let args = read("""
+; a comment
+[logs]
+omit_referrer = "https://a.com" # another one
+[server]
+cert = ""
+root: /srv/site
+key =
+  /a.key
+port = 8080
+port = 9090
+[firewall]
+ssh_port = 22
+[server]
+enabled = true
+[firewall]
+lockdown = true
+""")
+    check args.omitReferrer == "https://a.com"
+    check args.cert == ""
+    check args.root == "/srv/site"
+    check args.key == "/a.key"
+    check args.port == 9090
+    check args.serve
+    check args.sshPort == 22
+    check args.lockdown
+    check read("") == Args()
 
   test "every key in the sample configs and the README is known":
     # the keys that are commented out count too, so their # is removed

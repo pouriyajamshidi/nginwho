@@ -312,7 +312,9 @@ After you change the config file, run `sudo systemctl restart nginwho`.
 nginwho reads `/etc/nginwho/nginwho.conf` when it starts. Use `--config` to read another file.
 A missing file is fine: everything is off and the defaults below are used. A bad value, like
 `lockdown = ture`, or a key nginwho does not know, like `lockdwon = true`, stops nginwho with an
-error that names the key and its section, the same as a bad flag does.
+error that names the key and its section, the same as a bad flag does. A syntax error, like
+`[firewal` without its `]`, an empty `cert =`, or `https://a.com` without quotes, stops it too and
+names the line.
 `sudo systemctl status nginwho` shows it.
 
 Here is every setting with its default:
@@ -348,7 +350,7 @@ enabled = false
 root = /var/www/html
 port = 80
 # serve HTTPS with this certificate and key, like nginx's ssl_certificate and
-# ssl_certificate_key. both empty means plain HTTP
+# ssl_certificate_key. without them it is plain HTTP
 # cert = /etc/ssl/example.com.pem
 # key = /etc/ssl/example.com.key
 

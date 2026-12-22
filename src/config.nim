@@ -1,7 +1,8 @@
 ## Reads /etc/nginwho/nginwho.conf. Command line flags win over it
 
 from std/parsecfg import loadConfig, Config, getSectionValue, delSectionKey,
-    delSection, sections
+    delSection, sections, CfgParser, CfgEventKind, open, close, next, getLine
+from std/streams import newStringStream
 from std/strutils import parseInt, parseBool, parseEnum, toLowerAscii, split
 from std/strformat import fmt
 from std/os import fileExists
@@ -112,20 +113,44 @@ proc get[T](config: var Config, section, key: string, fallback: T, parse: proc (
     raise newException(ValueError, fmt"Bad value '{value}' for {key} in [{section}]: {e.msg}")
 
 
+proc checkSyntax(text, path: string) =
+  ## Raises ValueError on a syntax error. loadConfig stops reading there without a word,
+  ## so a lockdown below it would be lost and the firewall left open
+  var parser: CfgParser
+  parser.open(newStringStream(text), path)
+  defer: parser.close()
+
+  while true:
+    # taken before next, which goes on to the start of the next setting
+    let line = parser.getLine
+    case parser.next().kind
+    of cfgEof: return
+    of cfgError:
+      # after an empty value, the parser takes the next word as the value and only
+      # fails at the = behind it, so the cause can be in the setting above
+      raise newException(ValueError, fmt"Syntax error on line {line} of {path}. Look there " &
+          "and in the setting above it for a missing ], a value that needs quotes, " &
+          "or nothing after the =")
+    else: discard
+
+
 proc readConfigFile*(path: string, args: var Args) =
   ## Fills `args` from the config file. A missing file is fine, the defaults stand.
-  ## Raises IOError when the file can't be read, and ValueError on a bad value
-  ## or an unknown key
+  ## Raises IOError when the file can't be read, and ValueError on a syntax error,
+  ## a bad value or an unknown key
   if not fileExists(path):
     return
 
   info(fmt"Reading config file {path}")
 
-  var config: Config
+  var text: string
   try:
-    config = loadConfig(path)
+    text = readFile(path)
   except CatchableError as e:
     raise newException(IOError, fmt"Could not read {path}: {e.msg}")
+
+  checkSyntax(text, path)
+  var config = loadConfig(newStringStream(text), path)
 
   args.dbPath = config.getString("database", "path", args.dbPath)
 
