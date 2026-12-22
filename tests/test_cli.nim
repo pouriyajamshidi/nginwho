@@ -5,6 +5,7 @@ from std/osproc import execCmdEx, startProcess, terminate, waitForExit, close,
     running, outputStream
 from std/streams import readAll
 from std/strutils import splitLines, strip, contains, startsWith, split
+from std/httpclient import newHttpClient, getContent, close
 from db_connector/db_sqlite import open, close, exec, getValue, sql
 
 from nginwho import version, maintainer
@@ -185,3 +186,32 @@ suite "cli":
     check "Could not read" notin output
     check db.getValue(sql"SELECT COUNT(*) FROM nginwho") == "3"
     db.close()
+
+  test "only the user and group of nginwho can read the log and folder --serve creates":
+    let oldDir = tempDir / "old_dir" # stands in for /var/log, which must stay as it is
+    let root = tempDir / "site"
+    let logPath = oldDir / "new_dir" / "access.log"
+    createDir(oldDir)
+    createDir(root)
+    writeFile(root / "index.html", "hi")
+    let oldDirPermissions = getFilePermissions(oldDir)
+
+    let p = startProcess(binary, args = ["--config=" & tempDir / "none.conf", "--serve",
+        "--root=" & root, "--port=18558", "--logPath=" & logPath])
+    sleep(1000)
+    check getFilePermissions(oldDir) == oldDirPermissions
+    check getFilePermissions(logPath.parentDir) ==
+        {fpUserRead, fpUserWrite, fpUserExec, fpGroupRead, fpGroupExec}
+    check getFilePermissions(logPath) == {fpUserRead, fpUserWrite, fpGroupRead}
+
+    # after logrotate moved the log, the next request creates a new one
+    moveFile(logPath, logPath & ".1")
+    let client = newHttpClient()
+    check client.getContent("http://127.0.0.1:18558/") == "hi"
+    client.close()
+    sleep(200)
+    p.terminate()
+    discard p.waitForExit()
+    p.close()
+    check "GET / HTTP/1.1" in readFile(logPath)
+    check getFilePermissions(logPath) == {fpUserRead, fpUserWrite, fpGroupRead}

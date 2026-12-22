@@ -3,7 +3,7 @@ from std/strformat import fmt
 from std/strutils import parseBool, splitLines, startsWith, split, strip
 from std/os import getFileInfo, dirExists, fileExists, createDir, parentDir
 from std/net import Port
-from std/posix import RLimit, getrlimit, setrlimit, RLIMIT_NOFILE
+from std/posix import RLimit, getrlimit, setrlimit, RLIMIT_NOFILE, umask
 from std/parseopt import CmdLineKind, initOptParser, next
 from std/algorithm import sorted
 from std/sequtils import deduplicate
@@ -319,6 +319,9 @@ proc runPreChecks(args: Args) =
     if not dirExists(args.root):
       error(fmt"Directory to serve not found at: {args.root}")
       quit(1)
+    # visitor IPs are private, so only our user and group can read what nginwho creates from here
+    # on. That is the log and its folder, and also the new log after logrotate moved the old one
+    discard umask(umask(0o027) or 0o027)
     # the server creates the log, nginx is not needed
     if not fileExists(args.logPath):
       createDir(args.logPath.parentDir)
