@@ -424,9 +424,8 @@ proc classify*(path: string, query = ""): Trap =
               "gc-service", "aws-exports", "azure", ".pgpass", ".my.cnf", ".msmtprc",
               "s3cmd", "boto.cfg", "dbeaver", ".yarnrc", ".htpasswd", ".tfvars"]):
     return creds
-  if p.anyOf([".sql", ".bak", ".backup", ".old", ".zip", ".tar", ".gz", ".tgz", ".rar",
-              ".7z", ".swp", ".log", "error_log", "dump", "backup", ".dmp",
-              ".sqlite"]) or p.endsWith(".db"):
+  if p.anyOf([".sql", ".bak", ".old", ".zip", ".tar", ".gz", ".tgz", ".rar",
+              ".7z", ".swp", ".log", "error_log", "dump", "backup", ".dmp"]) or p.endsWith(".db"):
     return backup
   # path traversal: ../ on linux, ..\ on windows, ..; for tomcat. the path is already
   # decoded, so %2e%2e and %5c are the ones encoded twice
@@ -442,7 +441,7 @@ proc classify*(path: string, query = ""): Trap =
   # admin and login pages before .php, so a login page like /administrator/index.php
   # gets the fake login that harvests credentials, not the generic php trap
   if p.anyOf(["admin", "login", "signin", "sign-in", "signup", "register", "dashboard",
-              "cpanel", "backoffice", "webmail", "/manager", "file-manager",
+              "backoffice", "webmail", "/manager", "file-manager",
               "console",
               "portal", "panel", "secure", "account", "/auth", "reset-password",
               "forgot-password", "/ecp/", "zabbix",
@@ -452,12 +451,12 @@ proc classify*(path: string, query = ""): Trap =
               "/horizon", "/pulse", "/nova", "/filament", "/sidekiq", "/letter_opener",
               "/pma"]):
     return adminPanel
-  if p.anyOf([".php", "phpinfo", "phpmyadmin", "adminer", "_profiler", "_ignition",
+  if p.anyOf([".php", "phpinfo", "_profiler", "_ignition",
               "php_info", "php-info", "artisan", "debugbar", "livewire", "telescope",
               # Joomla
               "/plugins/editors", "/media/system/", "/language/en-gb"]):
     return phpFile
-  if p.anyOf(["config", "appsettings", "settings", "application.yml", "application.properties",
+  if p.anyOf(["config", "settings", "application.yml", "application.properties",
               "docker", ".vscode", ".idea", "sftp", ".htaccess",
               "serverless",
               "vercel", "netlify", ".travis", "gradle", "package.json",
