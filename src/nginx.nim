@@ -1,6 +1,6 @@
 from std/times import parse, format
 from std/strutils import splitWhitespace, replace, endsWith, startsWith, strip,
-    find, rfind, split, splitLines, toLowerAscii
+    find, rfind, split, splitLines, toLowerAscii, allCharsInSet, Digits
 from std/uri import parseUri
 from std/os import findExe, fileExists
 from std/osproc import execCmd
@@ -96,7 +96,9 @@ proc parseLogEntry*(logLine: string, omit: string): Log =
   # the URI is everything between the method and the protocol, spaces and all
   let methodEnd = request.find(' ')
   let protocolStart = request.rfind(' ')
-  if head.len != 5 or status.len != 2 or protocolStart - methodEnd < 2:
+  # the status and size are saved as numbers
+  let isNumbers = parts[2].allCharsInSet(Digits + {' '})
+  if head.len != 5 or status.len != 2 or not isNumbers or protocolStart - methodEnd < 2:
     error(fmt"Could not parse: {logLine}")
     return nonDefault
 

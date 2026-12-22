@@ -108,6 +108,11 @@ suite "parseLogEntry":
     # an empty method fails the insert of the whole batch, so nothing else is kept
     check log.remoteIP == ""
 
+  test "a status or size that is not a number is non-default":
+    for numbers in ["- 5120", "200 -", "2x0 1", "200 -1", "200 1.5"]:
+      let line = """203.0.113.7 - - [13/Sep/2026:10:15:32 +0000] "GET / HTTP/1.1" """ & numbers & """ "-" "curl/8.0""""
+      check parseLogEntry(line, "").nonDefault == line
+
   test "a bad date becomes non-default instead of crashing":
     let bad = """203.0.113.7 - - [99/Foo/2026:10:15:32 +0000] "GET / HTTP/1.1" 200 1 "-" "curl/8.0""""
     let log = parseLogEntry(bad, "")
