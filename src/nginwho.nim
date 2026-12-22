@@ -9,6 +9,7 @@ from std/algorithm import sorted
 from std/sequtils import deduplicate
 from std/logging import addHandler, newConsoleLogger, info, error, warn,
     setLogFilter, lvlError
+from db_connector/db_common import DbError
 
 from nginx import Log, isStaticAsset, readChunkBytes, ensureNginxExists,
     ensureNginxLogExists, parseLogEntry, readNewLines, LastRead, offsetAfterLastInserted
@@ -215,10 +216,14 @@ proc processAndRecordLogs(args: Args) {.async.} =
 
     try:
       if file == nil:
+        # ask the database before opening the file. if it fails, the file is still
+        # not open, so the next try looks up the offset again
+        let lastRow = getLastRow(db)
+        let lastRead = getLastRead(db)
         file = open(args.logPath)
         # skip the lines saved before a restart. a new log has none of them,
         # so this starts from the beginning
-        offset = offsetAfterLastInserted(file, getLastRow(db), getLastRead(db))
+        offset = offsetAfterLastInserted(file, lastRow, lastRead)
 
       size = getFileInfo(file).size
       # truncated, or rotated and the old file is read to its end. start over with the file at the path
@@ -234,6 +239,11 @@ proc processAndRecordLogs(args: Args) {.async.} =
 
       previousOffset = offset
       lines = readNewLines(file, offset)
+    except DbError as e:
+      # a DbError is an IOError too, so this must come before it
+      warn(fmt"Could not get the last saved log from the database: {e.msg}")
+      await sleepAsync(args.interval)
+      continue
     except IOError, OSError:
       warn(fmt"Could not read {args.logPath}: {getCurrentExceptionMsg()}")
       await sleepAsync(args.interval)
@@ -380,9 +390,6 @@ proc main() =
   runForever()
 
 when isMainModule:
-  # imported here, as it is only used here. At the top, the tests warn it is not used
-  from db_connector/db_common import DbError
-
   try:
     main()
   except DbError, IOError, OSError:

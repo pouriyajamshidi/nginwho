@@ -1,9 +1,11 @@
 ## Runs the real nginwho binary
 
 import std/[unittest, os]
-from std/osproc import execCmdEx, startProcess, terminate, waitForExit, close
+from std/osproc import execCmdEx, startProcess, terminate, waitForExit, close,
+    running, outputStream
+from std/streams import readAll
 from std/strutils import splitLines, strip, contains, startsWith, split
-from db_connector/db_sqlite import open, close, getValue, sql
+from db_connector/db_sqlite import open, close, exec, getValue, sql
 
 from nginwho import version, maintainer
 
@@ -142,5 +144,44 @@ suite "cli":
     p.close()
 
     let db = open(dbPath, "", "", "")
+    check db.getValue(sql"SELECT COUNT(*) FROM nginwho") == "3"
+    db.close()
+
+  test "a database error while looking up the last saved log is tried again":
+    let logPath = tempDir / "db_error.log"
+    let dbPath = tempDir / "db_error.db"
+    let args = ["--config=" & tempDir / "none.conf", "--processNginxLogs", "--interval=1",
+        "--logPath=" & logPath, "--dbPath=" & dbPath]
+    proc line(uri: string): string =
+      "1.1.1.1 - - [13/Sep/2026:10:00:00 +0000] \"GET " & uri & " HTTP/1.1\" 200 1 \"-\" \"curl/8.0\"\n"
+
+    writeFile(logPath, line("/a") & line("/b"))
+    var p = startProcess(binary, args = args)
+    sleep(1500)
+    p.terminate()
+    discard p.waitForExit()
+    p.close()
+
+    let db = open(dbPath, "", "", "")
+    check db.getValue(sql"SELECT COUNT(*) FROM nginwho") == "2"
+
+    # the tables are all there, so nginwho starts, but it can't read this one
+    db.exec(sql"ALTER TABLE last_read RENAME COLUMN line TO broken")
+    p = startProcess(binary, args = args)
+    sleep(1500)
+    check p.running()
+
+    # once the database works again, only the new line is saved
+    db.exec(sql"ALTER TABLE last_read RENAME COLUMN broken TO line")
+    let f = open(logPath, fmAppend)
+    f.write(line("/c"))
+    f.close()
+    sleep(2500)
+    p.terminate()
+    discard p.waitForExit()
+    let output = p.outputStream.readAll()
+    p.close()
+    check "Could not get the last saved log from the database: no such column: line" in output
+    check "Could not read" notin output
     check db.getValue(sql"SELECT COUNT(*) FROM nginwho") == "3"
     db.close()
