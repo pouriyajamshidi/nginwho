@@ -1,7 +1,7 @@
 from db_connector/db_sqlite import DbConn, DbError, Row, SqlPrepared, sql, open,
-    close, exec, tryExec, insertID, prepare, getRow, getAllRows, getValue, dbError
+    close, exec, tryExec, prepare, getRow, getAllRows, getValue, dbError
 from db_connector/sqlite3 import PStmt, bind_text, step, reset, finalize,
-    SQLITE_OK, SQLITE_DONE, SQLITE_TRANSIENT
+    last_insert_rowid, SQLITE_OK, SQLITE_DONE, SQLITE_TRANSIENT
 from std/tables import initTable, mgetOrPut, pairs
 from std/strformat import fmt
 from std/os import fileExists, setFilePermissions, FilePermission, createDir, parentDir
@@ -346,6 +346,7 @@ proc getLastRead*(db: DbConn): LastRead =
 
 proc execPrepared(db: DbConn, statement: SqlPrepared, values: varargs[string]) =
   ## Runs a statement that was prepared once, so SQLite does not parse it again for every row.
+  ## The values are not part of the SQL text, so a zero byte in what a bot sent can't cut it short.
   ## db_sqlite's own exec for prepared statements finalizes them on errors, which breaks a later finalize
   let stmt = PStmt(statement)
   discard reset(stmt)
@@ -485,12 +486,14 @@ proc insertTrapHit*(db: DbConn, hit: TrapHit): int64 =
   ## when the bot is still hanging on a slow drip. Returns the new row id, or -1 on
   ## failure, to update the byte count and duration once the trap ends
   try:
-    return db.insertID(sql(fmt"""
+    let query = db.prepare(fmt"""
       INSERT INTO trap_hits
         (date, remote_ip, http_method, request_uri, user_agent, trap, tactic, bytes_sent, seconds, detail, body)
-      VALUES ({toUnix}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""),
-      hit.date, hit.remoteIP, hit.httpMethod, hit.requestURI, hit.userAgent,
-      hit.trap, hit.tactic, hit.bytesSent, hit.seconds, hit.detail, hit.body)
+      VALUES ({toUnix}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""")
+    defer: discard finalize(PStmt(query))
+    execPrepared(db, query, hit.date, hit.remoteIP, hit.httpMethod, hit.requestURI,
+      hit.userAgent, hit.trap, hit.tactic, $hit.bytesSent, $hit.seconds, hit.detail, hit.body)
+    return last_insert_rowid(db)
   except DbError as e:
     error(fmt"Could not save trap hit: {e.msg}")
     return -1
@@ -502,9 +505,11 @@ proc finishTrapHit*(db: DbConn, id: int64, bytesSent, seconds: int,
   if id < 0:
     return
   try:
-    db.exec(sql"""
+    let query = db.prepare("""
       UPDATE trap_hits SET bytes_sent = ?, seconds = ?, detail = ?
-      WHERE id = ?""", bytesSent, seconds, detail, id)
+      WHERE id = ?""")
+    defer: discard finalize(PStmt(query))
+    execPrepared(db, query, $bytesSent, $seconds, detail, $id)
   except DbError as e:
     error(fmt"Could not update trap hit {id}: {e.msg}")
 

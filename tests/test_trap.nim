@@ -4,14 +4,14 @@
 import std/[unittest, asyncdispatch, os]
 from std/asyncnet import newAsyncSocket, connect, send, recv, recvLine, close
 from std/net import Port
-from std/strutils import split, splitLines, contains, startsWith, repeat, join, parseInt
+from std/strutils import split, splitLines, contains, startsWith, repeat, join, parseInt, toHex
 from std/sequtils import filterIt
 from std/logging import Logger, Level, lvlAll, addHandler, log
 from std/options import some, none, isNone, get
 import std/tables
 from std/posix import tzset
 from std/times import epochTime
-from db_connector/db_sqlite import DbConn, getValue, getAllRows, sql
+from db_connector/db_sqlite import DbConn, getRow, getValue, getAllRows, sql
 
 from trap import TrapConfig, Tactic, classify, trap, findAgent, countHit,
     submittedCredentials, loadTemplates
@@ -274,6 +274,21 @@ suite "trap hits":
     check totals.hits == 1
     check totals.bytes == 840
     check totals.seconds == 120
+
+  test "a zero byte in what a bot sent does not lose the hit":
+    let db = newDb()
+    # the start of a gzip body, it has a zero byte as its fourth
+    let body = "\x1f\x8b\x08\x00rest"
+    let id = db.insertTrapHit(TrapHit(
+      date: "2026-12-14 19:58:17", remoteIP: "9.9.9.9", httpMethod: "POST",
+      requestURI: "/", userAgent: "bot", trap: "post", tactic: "endless", body: body))
+    check id > 0
+    # a login with a %00 in it
+    db.finishTrapHit(id, 280, 10, "tried admin\x00:hunter2")
+
+    # as hex, because db_sqlite stops reading a text at its first zero byte
+    let row = db.getRow(sql"SELECT hex(body), bytes_sent, seconds, hex(detail) FROM trap_hits")
+    check row == @[body.toHex, "280", "10", "tried admin\x00:hunter2".toHex]
 
   test "the reports group and count the hits":
     let db = newDb()
