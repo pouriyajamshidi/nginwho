@@ -327,6 +327,27 @@ suite "nftables":
       # allRules has no rule for the input chain
       check requiredRules(before, cidrs) == allRules
 
+  test "only a rule that accepts counts as the web port rule in the input chain":
+    if not canRunNft():
+      skip()
+    else:
+      for (rule, accepts) in [
+          ("tcp dport { 80, 443 } drop", false),
+          ("tcp dport { 80, 443 } counter reject", false),
+          ("tcp dport { 80, 443 } counter comment \"web\"", false),
+          ("tcp dport { 80, 443 } accept", true),
+          ("tcp dport { 80, 443 } counter accept comment \"web\"", true)]:
+        checkpoint(rule)
+        let setup = "nft add table inet filter && " &
+            "nft 'add chain inet filter input { type filter hook input priority filter; policy drop; }' && " &
+            "nft " & quoteShell("add rule inet filter input " & rule)
+        let before = applyInNamespace(@[], setup)
+        let after = applyInNamespace(@[requiredRules(before, cidrs)], setup)
+        # the user's rule stays first, and the next run does not add another one
+        check inputRules(after).len == (if accepts: 1 else: 2)
+        check inputRules(after)[0] == inputRules(before)[0]
+        check requiredRules(after, cidrs).isNil
+
   test "other web ports, and only one, are blocked and seen as current":
     if not canRunNft():
       skip()

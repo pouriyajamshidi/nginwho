@@ -361,13 +361,16 @@ proc inputChainExists(nftOutput: JsonNode): bool =
 
 
 proc inputChainHasPolicy(nftOutput: JsonNode, ports: seq[int]): bool =
-  ## Any rule in the input chain for `ports` counts, like `tcp dport { 80, 443 } accept`
-  ## from older versions or the user's own
+  ## Any rule in the input chain that accepts `ports` counts, like
+  ## `tcp dport { 80, 443 } accept` from older versions or the user's own
   info("Checking nftables input chain for existing policy")
 
   let wanted = portsMatch("th", ports)["match"]["right"]
   for node in nftOutput:
     if node{"rule", "chain"}.getStr() != inputChain:
+      continue
+    # a rule for the same ports can also drop or only count
+    if %*{"accept": nil} notin node["rule"]["expr"]:
       continue
 
     for item in node["rule"]["expr"]:
