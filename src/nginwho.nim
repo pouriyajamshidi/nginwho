@@ -276,9 +276,10 @@ proc processAndRecordLogs(args: Args) {.async.} =
         error(fmt"Dropping {logs.len} logs after {maxInsertAttempts} failed inserts")
         failedInserts = 0
 
-    # a big log is read in chunks, keep going without waiting until it is caught up
+    # a big log is read in chunks, keep going until it is caught up. The 1 ms is for the web
+    # server and the trap. With 0, a request moves only one small step between two chunks
     let moreToRead = failedInserts == 0 and size - previousOffset > readChunkBytes
-    await sleepAsync(if moreToRead: 0 else: args.interval)
+    await sleepAsync(if moreToRead: 1 else: args.interval)
 
 
 proc keepLockedDown(sshPort: int, webPorts, quicPorts: seq[int]) {.async.} =
