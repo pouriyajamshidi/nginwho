@@ -1,5 +1,6 @@
 import std/[unittest, times, os]
 from std/strutils import parseInt
+from std/strformat import fmt
 from db_connector/db_sqlite import DbConn, Row, open, close, exec, getAllRows,
     getValue, sql
 
@@ -22,14 +23,12 @@ proc count(db: DbConn, table: string): int =
 proc allLogs(db: DbConn): seq[Row] =
   ## Joins the nginwho table back into full logs, in insert order
   db.getAllRows(sql"""
-    SELECT datetime(n.date, 'unixepoch'), ri.remote_ip, hm.http_method, ru.request_uri, sc.status_code,
-           rs.response_size, IFNULL(r.referrer, ''), ua.user_agent
+    SELECT datetime(n.date, 'unixepoch'), ri.remote_ip, hm.http_method, ru.request_uri, n.status_code,
+           n.response_size, IFNULL(r.referrer, ''), ua.user_agent
     FROM nginwho n
     JOIN remote_ips ri ON n.remote_ip_id = ri.id
     JOIN http_methods hm ON n.http_method_id = hm.id
     JOIN request_uris ru ON n.request_uri_id = ru.id
-    JOIN status_codes sc ON n.status_code_id = sc.id
-    JOIN response_sizes rs ON n.response_size_id = rs.id
     LEFT JOIN referrers r ON n.referrer_id = r.id
     JOIN user_agents ua ON n.user_agent_id = ua.id
     ORDER BY n.id
@@ -40,6 +39,64 @@ proc log(ip = "1.1.1.1", uri = "/", status = "200",
     date = "2026-09-13 10:00:00", referrer = "", userAgent = "curl/8.0"): Log =
   Log(date: date, remoteIP: ip, httpMethod: "GET", requestURI: uri, statusCode: status,
       responseSize: "10", referrer: referrer, userAgent: userAgent)
+
+
+proc oldDb(isV2: bool): DbConn =
+  ## A database with the tables of v2.4.1, or of 3.0.0 before its release, when dates were
+  ## already in the nginwho table
+  result = getDbConnection(":memory:")
+  for column in ["date", "remote_ip", "http_method", "request_uri", "status_code",
+      "response_size", "referrer", "user_agent", "non_default", "remote_user", "authenticated_user"]:
+    if column == "date" and not isV2:
+      continue
+    result.exec(sql(fmt"""CREATE TABLE {column}s
+      (id INTEGER PRIMARY KEY, {column} TEXT UNIQUE NOT NULL, count INTEGER NOT NULL DEFAULT 1)"""))
+
+  let dateColumn = if isV2: "date_id" else: "date"
+  let dateKey = if isV2: "FOREIGN KEY (date_id) REFERENCES dates(id)," else: ""
+  result.exec(sql(fmt"""CREATE TABLE nginwho
+    (
+      id INTEGER PRIMARY KEY,
+      {dateColumn} INTEGER NOT NULL,
+      remote_ip_id INTEGER NOT NULL,
+      http_method_id INTEGER NOT NULL,
+      request_uri_id INTEGER NOT NULL,
+      status_code_id INTEGER NOT NULL,
+      response_size_id INTEGER NOT NULL,
+      referrer_id INTEGER,
+      user_agent_id INTEGER NOT NULL,
+      remote_user_id INTEGER,
+      authenticated_user_id INTEGER,
+      {dateKey}
+      FOREIGN KEY (remote_ip_id) REFERENCES remote_ips(id),
+      FOREIGN KEY (http_method_id) REFERENCES http_methods(id),
+      FOREIGN KEY (request_uri_id) REFERENCES request_uris(id),
+      FOREIGN KEY (status_code_id) REFERENCES status_codes(id),
+      FOREIGN KEY (response_size_id) REFERENCES response_sizes(id),
+      FOREIGN KEY (referrer_id) REFERENCES referrers(id),
+      FOREIGN KEY (user_agent_id) REFERENCES user_agents(id),
+      FOREIGN KEY (remote_user_id) REFERENCES remote_users(id),
+      FOREIGN KEY (authenticated_user_id) REFERENCES authenticated_users(id)
+    )"""))
+  result.exec(sql(fmt"CREATE INDEX idx_nginwho_date ON nginwho({dateColumn})"))
+
+  if isV2:
+    result.exec(sql"INSERT INTO dates (id, date) VALUES (7, '2026-09-13 10:00:05'), (8, '2026-09-13 10:00:06')")
+  result.exec(sql"INSERT INTO remote_ips VALUES (1, '1.1.1.1', 2), (2, '2.2.2.2', 1)")
+  result.exec(sql"INSERT INTO http_methods VALUES (1, 'GET', 3)")
+  result.exec(sql"INSERT INTO request_uris VALUES (1, '/a', 1), (2, '/b', 2)")
+  # v2 saved text like this for URIs with spaces in them
+  result.exec(sql"""INSERT INTO status_codes VALUES (4, '200', 1), (5, '404', 1), (6, '"-"', 1)""")
+  result.exec(sql"""INSERT INTO response_sizes VALUES (1, '5120', 1), (2, '0', 1), (3, '"Mozilla/5.0', 1)""")
+  result.exec(sql"INSERT INTO referrers VALUES (1, 'https://x.com', 1)")
+  result.exec(sql"INSERT INTO user_agents VALUES (1, 'curl/8.0', 3)")
+
+  # 1789293605 is 2026-09-13 10:00:05
+  let (first, second) = if isV2: (7, 8) else: (1789293605, 1789293606)
+  result.exec(sql(fmt"""INSERT INTO nginwho VALUES
+    (3, {first}, 1, 1, 1, 4, 1, 1, 1, NULL, NULL),
+    (5, {second}, 2, 1, 2, 5, 2, NULL, 1, NULL, NULL),
+    (9, {first}, 1, 1, 2, 6, 3, NULL, 1, NULL, NULL)"""))
 
 
 suite "database":
@@ -143,15 +200,15 @@ suite "database":
 
   test "a failed insert rolls back and the database keeps working":
     let db = newDb()
-    # a log without a status code breaks the NOT NULL constraint of the nginwho table
-    check not insertLogs(db, @[log(uri = "/lost"), log(status = "")])
+    # a log without a URI breaks the NOT NULL constraint of the nginwho table
+    check not insertLogs(db, @[log(uri = "/lost"), log(uri = "")])
     check db.count("nginwho") == 0
     check db.count("request_uris") == 0
 
     check insertLogs(db, @[log(uri = "/ok")], LastRead(offset: 4, line: "bad"))
     check db.count("nginwho") == 1
     # how far the log was read is only saved together with the logs
-    check not insertLogs(db, @[log(status = "")], LastRead(offset: 8, line: "bad"))
+    check not insertLogs(db, @[log(uri = "")], LastRead(offset: 8, line: "bad"))
     check db.getLastRead() == LastRead(offset: 4, line: "bad")
 
   test "a request with an empty user agent does not lose the other logs":
@@ -249,21 +306,34 @@ suite "database":
     check newDb().getValue(sql"SELECT 1 FROM sqlite_master WHERE name = 'idx_nginwho_date'") == "1"
     check not newDb().hasOldSchema()
 
-  test "an old database with a dates table is upgraded without losing logs":
-    let db = newDb()
-    check insertLogs(db, @[log(uri = "/old", date = "2026-09-13 10:00:05")])
+  test "old databases are upgraded without losing logs":
+    # v2 kept dates in their own table, 3.0.0 before its release only status codes and sizes
+    for isV2 in [true, false]:
+      let db = oldDb(isV2)
+      check db.hasOldSchema()
 
-    # turn it back into the old layout, where nginwho points to a row in the dates table
-    db.exec(sql"CREATE TABLE dates (id INTEGER PRIMARY KEY, date TEXT UNIQUE NOT NULL, count INTEGER NOT NULL DEFAULT 1)")
-    db.exec(sql"INSERT INTO dates (id, date) VALUES (7, '2026-09-13 10:00:05')")
-    db.exec(sql"ALTER TABLE nginwho ADD COLUMN date_id INTEGER")
-    db.exec(sql"UPDATE nginwho SET date_id = 7, date = 0")
-    check db.hasOldSchema()
+      createTables(db)
+      check not db.hasOldSchema()
+      check db.allLogs() == @[
+        @["2026-09-13 10:00:05", "1.1.1.1", "GET", "/a", "200", "5120", "https://x.com", "curl/8.0"],
+        @["2026-09-13 10:00:06", "2.2.2.2", "GET", "/b", "404", "0", "", "curl/8.0"],
+        # text that was saved as a status or size
+        @["2026-09-13 10:00:05", "1.1.1.1", "GET", "/b", "0", "0", "", "curl/8.0"],
+      ]
+      check db.getAllRows(sql"SELECT id FROM nginwho ORDER BY id") == @[@["3"], @["5"], @["9"]]
+      check db.getValue(sql"SELECT DISTINCT typeof(date) || typeof(status_code) || typeof(response_size) FROM nginwho") ==
+          "integerintegerinteger"
+      check db.getAllRows(sql"PRAGMA foreign_key_check").len == 0
+      check db.count("sqlite_master WHERE name IN ('dates', 'status_codes', 'response_sizes', 'nginwho_new')") == 0
+      check db.count("sqlite_master WHERE name = 'idx_nginwho_date'") == 1
+      check db.getTopUnsuccessfulRequests(10) == @[@["0", "/b", "curl/8.0", "1"], @["404", "/b", "curl/8.0", "1"]]
 
-    createTables(db)
-    check not db.hasOldSchema()
-    check db.count("sqlite_master WHERE name = 'dates'") == 0
-    check db.allLogs()[0][0 .. 3] == @["2026-09-13 10:00:05", "1.1.1.1", "GET", "/old"]
+      # new logs go in after the old ones, and a second start changes nothing
+      check insertLogs(db, @[log(ip = "1.1.1.1", uri = "/new")])
+      createTables(db)
+      check db.count("nginwho") == 4
+      check db.getLastRow().requestURI == "/new"
+      check db.getTopIPs(1) == @[@["1.1.1.1", "3"]]
 
   test "a database file uses WAL and enforces foreign keys":
     let path = getTempDir() / "nginwho_test_wal.db"

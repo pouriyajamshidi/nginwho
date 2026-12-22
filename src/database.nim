@@ -39,8 +39,6 @@ const
     "remote_ip",
     "http_method",
     "request_uri",
-    "status_code",
-    "response_size",
     "referrer",
     "user_agent",
     "non_default",
@@ -54,16 +52,14 @@ const
       remote_ip_id INTEGER NOT NULL,
       http_method_id INTEGER NOT NULL,
       request_uri_id INTEGER NOT NULL,
-      status_code_id INTEGER NOT NULL,
-      response_size_id INTEGER NOT NULL,
+      status_code INTEGER NOT NULL,
+      response_size INTEGER NOT NULL,
       referrer_id INTEGER,
       user_agent_id INTEGER NOT NULL,
       remote_user_id INTEGER,
       FOREIGN KEY (remote_ip_id) REFERENCES remote_ips(id),
       FOREIGN KEY (http_method_id) REFERENCES http_methods(id),
       FOREIGN KEY (request_uri_id) REFERENCES request_uris(id),
-      FOREIGN KEY (status_code_id) REFERENCES status_codes(id),
-      FOREIGN KEY (response_size_id) REFERENCES response_sizes(id),
       FOREIGN KEY (referrer_id) REFERENCES referrers(id),
       FOREIGN KEY (user_agent_id) REFERENCES user_agents(id),
       FOREIGN KEY (remote_user_id) REFERENCES remote_users(id)
@@ -173,21 +169,20 @@ proc getTopUnsuccessfulRequests*(db: DbConn, num: int, since = ""): seq[Row] =
 
   let statement = sql(fmt"""
   SELECT
-    sc.status_code,
+    n.status_code,
     ru.request_uri,
     ua.user_agent,
     COUNT(*) as occurrences
   FROM nginwho n
-  JOIN status_codes sc ON n.status_code_id = sc.id
   JOIN request_uris ru ON n.request_uri_id = ru.id
   JOIN http_methods hm ON n.http_method_id = hm.id
   JOIN user_agents ua ON n.user_agent_id = ua.id
   WHERE
       n.date >= {toUnixOrAll}
-      AND CAST(sc.status_code AS INTEGER) NOT BETWEEN 200 AND 399
+      AND n.status_code NOT BETWEEN 200 AND 399
       AND hm.http_method = 'GET'
-  GROUP BY sc.status_code, ru.request_uri, ua.user_agent
-  ORDER BY occurrences DESC, sc.status_code, ru.request_uri, ua.user_agent
+  GROUP BY n.status_code, ru.request_uri, ua.user_agent
+  ORDER BY occurrences DESC, n.status_code, ru.request_uri, ua.user_agent
   LIMIT ?
   """)
 
@@ -222,9 +217,14 @@ proc getSpan*(db: DbConn, table: string):
   return (parseInt(row[0]), row[1], row[2])
 
 
+proc hasColumn(db: DbConn, column: string): bool =
+  ## Whether the nginwho table has this column
+  return db.getValue(sql"SELECT 1 FROM pragma_table_info('nginwho') WHERE name = ?", column) == "1"
+
+
 proc hasOldSchema*(db: DbConn): bool =
-  ## Databases from older versions keep dates in their own table
-  return db.getValue(sql"SELECT 1 FROM pragma_table_info('nginwho') WHERE name = 'date_id'") == "1"
+  ## Databases from older versions keep status codes and response sizes in their own tables
+  return db.hasColumn("status_code_id")
 
 
 proc createTables*(db: DbConn) =
@@ -246,20 +246,31 @@ proc createTables*(db: DbConn) =
 
   db.exec(sql("CREATE TABLE IF NOT EXISTS nginwho" & nginwhoTable))
 
-  # older versions kept dates in their own table. Nearly every log has its own date,
-  # so that table and its index were bigger than the nginwho table itself
+  # older versions kept status codes and response sizes in their own tables, and v2 dates too.
+  # Nearly every log has its own date, so that table and its index were bigger than the
+  # nginwho table itself
   if upgrade:
-    info("Moving dates into the nginwho table, this can take a while on big databases")
+    info("Moving dates, status codes and response sizes into the nginwho table, this can take a while on big databases")
+    let hasDates = db.hasColumn("date_id")
+    let date = if hasDates: "CAST(strftime('%s', d.date) AS INTEGER)" else: "n.date"
+    let joinDates = if hasDates: "JOIN dates d ON n.date_id = d.id" else: ""
+
     db.exec(sql("CREATE TABLE nginwho_new" & nginwhoTable))
-    db.exec(sql"""
+    # v2 split lines at spaces, so a URI with spaces could leave a piece of text as the
+    # status or size. CAST makes that 0
+    db.exec(sql(fmt"""
       INSERT INTO nginwho_new
-      SELECT n.id, CAST(strftime('%s', d.date) AS INTEGER), n.remote_ip_id, n.http_method_id,
-             n.request_uri_id, n.status_code_id, n.response_size_id, n.referrer_id,
-             n.user_agent_id, n.remote_user_id
+      SELECT n.id, {date}, n.remote_ip_id, n.http_method_id, n.request_uri_id,
+             CAST(sc.status_code AS INTEGER), CAST(rs.response_size AS INTEGER),
+             n.referrer_id, n.user_agent_id, n.remote_user_id
       FROM nginwho n
-      JOIN dates d ON n.date_id = d.id""")
+      JOIN status_codes sc ON n.status_code_id = sc.id
+      JOIN response_sizes rs ON n.response_size_id = rs.id
+      {joinDates}"""))
     db.exec(sql"DROP TABLE nginwho")
-    db.exec(sql"DROP TABLE dates")
+    db.exec(sql"DROP TABLE status_codes")
+    db.exec(sql"DROP TABLE response_sizes")
+    db.exec(sql"DROP TABLE IF EXISTS dates")
     db.exec(sql"ALTER TABLE nginwho_new RENAME TO nginwho")
 
   db.exec(sql(trapHitsTable))
@@ -366,8 +377,8 @@ proc normalizeNginwhoTable(db: DbConn, logs: seq[Log]) =
       remote_ip_id,
       http_method_id,
       request_uri_id,
-      status_code_id,
-      response_size_id,
+      status_code,
+      response_size,
       referrer_id,
       user_agent_id,
       remote_user_id
@@ -377,8 +388,8 @@ proc normalizeNginwhoTable(db: DbConn, logs: seq[Log]) =
       (SELECT id FROM remote_ips WHERE remote_ip = ?),
       (SELECT id FROM http_methods WHERE http_method = ?),
       (SELECT id FROM request_uris WHERE request_uri = ?),
-      (SELECT id FROM status_codes WHERE status_code = ?),
-      (SELECT id FROM response_sizes WHERE response_size = ?),
+      ?,
+      ?,
       (SELECT id FROM referrers WHERE referrer = ?),
       (SELECT id FROM user_agents WHERE user_agent = ?),
       (SELECT id FROM remote_users WHERE remote_user = ?)
@@ -417,8 +428,6 @@ proc insertLogs*(db: DbConn, logs: seq[Log], lastRead = LastRead()): bool =
     remoteIPs: seq[string]
     httpMethods: seq[string]
     requestURIs: seq[string]
-    statusCodes: seq[string]
-    responseSizes: seq[string]
     referrers: seq[string]
     userAgents: seq[string]
     nonDefaults: seq[string]
@@ -428,8 +437,6 @@ proc insertLogs*(db: DbConn, logs: seq[Log], lastRead = LastRead()): bool =
     if log.remoteIP.len > 0: remoteIPs.add(log.remoteIP)
     if log.httpMethod.len > 0: httpMethods.add(log.httpMethod)
     if log.requestURI.len > 0: requestURIs.add(log.requestURI)
-    if log.statusCode.len > 0: statusCodes.add(log.statusCode)
-    if log.responseSize.len > 0: responseSizes.add(log.responseSize)
     if log.referrer.len > 0: referrers.add(log.referrer)
     if log.userAgent.len > 0: userAgents.add(log.userAgent)
     if log.nonDefault.len > 0: nonDefaults.add(log.nonDefault)
@@ -441,8 +448,6 @@ proc insertLogs*(db: DbConn, logs: seq[Log], lastRead = LastRead()): bool =
     upsert(db, "remote_ip", remoteIPs)
     upsert(db, "http_method", httpMethods)
     upsert(db, "request_uri", requestURIs)
-    upsert(db, "status_code", statusCodes)
-    upsert(db, "response_size", responseSizes)
     upsert(db, "referrer", referrers)
     upsert(db, "user_agent", userAgents)
     upsert(db, "non_default", nonDefaults)

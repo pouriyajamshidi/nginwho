@@ -300,7 +300,7 @@ proc report*(dbPath: string) =
   let db = getDbConnection(dbPath)
   defer: closeDbConnection(db)
 
-  # databases from older versions keep dates in their own table
+  # databases from older versions have other tables, the queries only know the new ones
   if hasOldSchema(db):
     echo("Upgrading the database, this can take a while on big databases...")
     createTables(db)
