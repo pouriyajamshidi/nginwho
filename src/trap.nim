@@ -638,30 +638,36 @@ proc submittedCredentials*(body: string): string =
   return fmt"tried {user}:{password}"
 
 
+proc trapFor(req: Request, agent: Option[Agent], miss: bool): Trap =
+  ## What the bot was after, or noTrap for a request to answer as usual.
+  ## `agent` is the listed user agent it came from, if any
+  # with --serve every request comes here, and a page we can serve is only trapped
+  # for a listed user agent or a query that probes, so most skip classify
+  if agent.isNone and not miss and classifyQuery(req.query) == noTrap:
+    return noTrap
+  result = classify(req.path, req.query)
+  # a static site takes only GET and HEAD, so anything else comes from a bot.
+  # nginx answers it with a 405 and sends it here, and --serve does the same
+  if result == noTrap and req.httpMethod notin ["GET", "HEAD"]:
+    result = post
+  if result == noTrap and agent.isSome:
+    result = listedAgent
+
+
 proc trapRequest(client: AsyncSocket, req: Request, ip: string, cfg: TrapConfig,
     db: DbConn, miss: bool): Future[bool] {.async.} =
   ## Plays with the bot when the request is a probe we could not serve (`miss`), or
   ## comes from a listed user agent. Returns false when it is neither or the trap is
   ## full, so the caller answers as usual
   let agent = findAgent(req.header("User-Agent"), cfg)
-  # with --serve every request comes here, and a page we can serve is only trapped
-  # for a listed user agent or a query that probes, so most skip classify
-  if agent.isNone and not miss and classifyQuery(req.query) == noTrap:
-    return false
-  var trap = classify(req.path, req.query)
-  # a static site takes only GET and HEAD, so anything else comes from a bot.
-  # nginx answers it with a 405 and sends it here, and --serve does the same
-  if trap == noTrap and req.httpMethod notin ["GET", "HEAD"]:
-    trap = post
-  if agent.isNone and trap == noTrap:
+  let trap = trapFor(req, agent, miss)
+  if trap == noTrap:
     return false
   if active >= cfg.maxConnections:
     return false
   # counted before the first await, or many slow POSTs at once would all get past the check
   active.inc
   defer: active.dec
-  if trap == noTrap:
-    trap = listedAgent
 
   let hits = countHit(ip)
   let save = takeSave(ip, hits, cfg)
