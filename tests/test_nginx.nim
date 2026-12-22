@@ -2,7 +2,8 @@ import std/[unittest, os, json]
 from std/options import isSome, isNone, get
 from std/strutils import contains
 
-from nginx import Log, parseLogEntry, isStaticAsset, isFromDomain, readNewLines, offsetAfterLastInserted
+from nginx import Log, parseLogEntry, isStaticAsset, isFromDomain, readNewLines,
+    LastRead, offsetAfterLastInserted
 from cdn import Cdn, Cidrs, getCurrentEtag, parseCidrsResponse,
     populateReverseProxyFile, trustRanges, visitorIP
 
@@ -209,11 +210,11 @@ suite "offsetAfterLastInserted":
     a = """1.1.1.1 - - [13/Sep/2026:10:00:00 +0000] "GET /a HTTP/1.1" 200 1 "-" "curl/8.0""""
     b = """2.2.2.2 - - [13/Sep/2026:10:00:01 +0000] "GET /b HTTP/1.1" 200 1 "-" "curl/8.0""""
 
-  proc offsetIn(content: string, lastLog: Log): int64 =
+  proc offsetIn(content: string, lastLog: Log, lastRead = LastRead()): int64 =
     writeFile(path, content)
     let file = open(path)
     defer: file.close()
-    offsetAfterLastInserted(file, lastLog)
+    offsetAfterLastInserted(file, lastLog, lastRead)
 
   test "starts from the beginning when the database is empty":
     check offsetIn(a & "\n" & b & "\n", Log()) == 0
@@ -229,6 +230,23 @@ suite "offsetAfterLastInserted":
 
   test "starts from the beginning when the last saved log is not in the file (rotated log)":
     check offsetIn(b & "\n", parseLogEntry(a, "")) == 0
+
+  test "starts after the last line that was read, also when it is a bad one":
+    let content = a & "\nbad\n"
+    let lastRead = LastRead(offset: content.len, line: "bad")
+    check offsetIn(content, parseLogEntry(a, ""), lastRead) == content.len
+    check offsetIn(content & "bad\n" & b & "\n", parseLogEntry(a, ""), lastRead) == content.len
+    # no good request was ever saved
+    check offsetIn("bad\nbad\n", Log(), LastRead(offset: 4, line: "bad")) == 4
+
+  test "looks for the last saved log when another line is at the place of the last read one":
+    let lastRead = LastRead(offset: 2 * (a.len + 1), line: a)
+    # rotated, and the new log is already longer than the old one was
+    check offsetIn(b & "\n" & b & "\n" & b & "\n", parseLogEntry(a, ""), lastRead) == 0
+    # truncated, and now shorter
+    check offsetIn(b & "\n", parseLogEntry(a, ""), lastRead) == 0
+    # the start of the log was cut off, so everything moved up
+    check offsetIn(a & "\n" & b & "\n", parseLogEntry(a, ""), lastRead) == a.len + 1
 
 
 suite "CDN CIDRs file":

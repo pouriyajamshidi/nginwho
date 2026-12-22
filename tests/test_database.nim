@@ -3,9 +3,9 @@ from std/strutils import parseInt
 from db_connector/db_sqlite import DbConn, Row, open, close, exec, getAllRows,
     getValue, sql
 
-from nginx import Log, parseLogEntry, readNewLines, offsetAfterLastInserted
+from nginx import Log, LastRead, parseLogEntry, readNewLines, offsetAfterLastInserted
 from database import TrapHit, getDbConnection, closeDbConnection, createTables, insertLogs,
-    getLastRow, getTopIPs, getTopURIs, getTopReferrers, getTopUserAgents,
+    getLastRow, getLastRead, getTopIPs, getTopURIs, getTopReferrers, getTopUserAgents,
     getTopUnsuccessfulRequests, getNonDefaults, getTotalRequests, getTotalNonDefaults, getSpan,
     hasOldSchema, insertTrapHit
 
@@ -87,41 +87,59 @@ suite "database":
     check last.requestURI == "/last"
     check last.date == "2026-09-13 10:00:05"
 
-  test "restarting on the same log file does not save logs twice":
+  test "restarting on the same log file saves every line only once":
     let db = newDb()
     let path = getTempDir() / "nginwho_test_restart.log"
-    writeFile(path, """1.1.1.1 - - [13/Sep/2026:10:00:00 +0000] "GET /a HTTP/1.1" 200 1 "-" "curl/8.0"
-1.1.1.1 - - [13/Sep/2026:10:00:00 +0000] "GET /a HTTP/1.1" 200 1 "-" "curl/8.0"
-""")
+    const
+      a = """1.1.1.1 - - [13/Sep/2026:10:00:00 +0000] "GET /a HTTP/1.1" 200 1 "-" "curl/8.0"""" & "\n"
+      b = """2.2.2.2 - - [13/Sep/2026:10:00:01 +0000] "GET /b HTTP/1.1" 200 1 "-" "curl/8.0"""" & "\n"
+      c = """3.3.3.3 - - [14/Sep/2026:10:00:00 +0000] "GET /c HTTP/1.1" 200 1 "-" "curl/8.0"""" & "\n"
 
-    proc readAndInsert(offset: var int64) =
+    proc restart() =
+      ## Reads the log like nginwho does right after it starts
       let file = open(path)
       defer: file.close()
+      var offset = offsetAfterLastInserted(file, db.getLastRow(), db.getLastRead())
+      let lines = readNewLines(file, offset)
       var logs: seq[Log]
-      for line in readNewLines(file, offset):
+      for line in lines:
         logs.add(parseLogEntry(line, ""))
-      check insertLogs(db, logs)
+      if logs.len > 0:
+        check insertLogs(db, logs, LastRead(offset: offset, line: lines[^1]))
 
-    proc lastInsertedIn(path: string): int64 =
-      let file = open(path)
-      defer: file.close()
-      offsetAfterLastInserted(file, db.getLastRow())
+    proc saved(): (int, int) =
+      (db.count("nginwho"), db.getTotalNonDefaults())
 
-    var offset: int64 = 0
-    readAndInsert(offset)
+    # only bad lines, no good request was saved yet
+    writeFile(path, "bad\nbad\n")
+    restart()
+    restart()
+    check saved() == (0, 2)
 
-    # nginwho restarts, now with one more line in the file
-    let f = open(path, fmAppend)
-    f.write("""2.2.2.2 - - [13/Sep/2026:10:00:01 +0000] "GET /b HTTP/1.1" 200 1 "-" "curl/8.0"""" & "\n")
-    f.close()
+    # lines written while nginwho was not running
+    writeFile(path, "bad\nbad\n" & a & a & "bad\n")
+    restart()
+    restart()
+    check saved() == (2, 3)
 
-    offset = lastInsertedIn(path)
-    readAndInsert(offset)
-    check db.count("nginwho") == 3
+    writeFile(path, "bad\nbad\n" & a & a & "bad\n" & "bad\n" & b)
+    restart()
+    restart()
+    check saved() == (3, 4)
 
-    offset = lastInsertedIn(path)
-    readAndInsert(offset)
-    check db.count("nginwho") == 3
+    # rotated while nginwho was not running
+    writeFile(path, c & "bad\n")
+    restart()
+    restart()
+    check saved() == (4, 5)
+
+    # a database from an older version does not know how far the log was read, so the bad
+    # line after the last good request is counted again, but only the first time
+    db.exec(sql"DROP TABLE last_read")
+    createTables(db)
+    restart()
+    restart()
+    check saved() == (4, 6)
 
   test "a failed insert rolls back and the database keeps working":
     let db = newDb()
@@ -130,8 +148,11 @@ suite "database":
     check db.count("nginwho") == 0
     check db.count("request_uris") == 0
 
-    check insertLogs(db, @[log(uri = "/ok")])
+    check insertLogs(db, @[log(uri = "/ok")], LastRead(offset: 4, line: "bad"))
     check db.count("nginwho") == 1
+    # how far the log was read is only saved together with the logs
+    check not insertLogs(db, @[log(status = "")], LastRead(offset: 8, line: "bad"))
+    check db.getLastRead() == LastRead(offset: 4, line: "bad")
 
   test "a request with an empty user agent does not lose the other logs":
     let db = newDb()

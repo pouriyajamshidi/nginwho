@@ -5,10 +5,10 @@ from db_connector/sqlite3 import PStmt, bind_text, step, reset, finalize,
 from std/tables import initTable, mgetOrPut, pairs
 from std/strformat import fmt
 from std/os import fileExists, setFilePermissions, FilePermission, createDir, parentDir
-from std/strutils import parseInt
+from std/strutils import parseInt, parseBiggestInt
 from std/logging import info, warn, error
 
-from nginx import Log
+from nginx import Log, LastRead
 
 
 type
@@ -264,6 +264,9 @@ proc createTables*(db: DbConn) =
 
   db.exec(sql(trapHitsTable))
 
+  # one row, how far the log was read
+  db.exec(sql"CREATE TABLE IF NOT EXISTS last_read (id INTEGER PRIMARY KEY, offset INTEGER NOT NULL, line TEXT NOT NULL)")
+
   # time window reports look up logs by date
   db.exec(sql"CREATE INDEX IF NOT EXISTS idx_nginwho_date ON nginwho(date)")
   db.exec(sql"CREATE INDEX IF NOT EXISTS idx_trap_hits_date ON trap_hits(date)")
@@ -306,6 +309,13 @@ proc getLastRow*(db: DbConn): Log =
     httpMethod: row[2],
     requestURI: row[3],
   )
+
+
+proc getLastRead*(db: DbConn): LastRead =
+  ## Empty when nothing was saved yet, or only by an older version
+  let row = db.getRow(sql"SELECT offset, line FROM last_read")
+  if row[0] != "":
+    return LastRead(offset: parseBiggestInt(row[0]), line: row[1])
 
 
 proc execPrepared(db: DbConn, statement: SqlPrepared, values: varargs[string]) =
@@ -392,8 +402,15 @@ proc normalizeNginwhoTable(db: DbConn, logs: seq[Log]) =
     )
 
 
-proc insertLogs*(db: DbConn, logs: seq[Log]): bool =
-  ## Returns false when the insert failed and nothing was saved
+proc saveLastRead(db: DbConn, lastRead: LastRead) =
+  let query = db.prepare("INSERT OR REPLACE INTO last_read (id, offset, line) VALUES (1, ?, ?)")
+  defer: discard finalize(PStmt(query))
+  execPrepared(db, query, $lastRead.offset, lastRead.line)
+
+
+proc insertLogs*(db: DbConn, logs: seq[Log], lastRead = LastRead()): bool =
+  ## Saves the logs together with how far the log file was read, so a restart does not count
+  ## the same lines again. Returns false when the insert failed and nothing was saved
   info(fmt"Inserting {logs.len} logs into database")
 
   var
@@ -432,6 +449,7 @@ proc insertLogs*(db: DbConn, logs: seq[Log]): bool =
     upsert(db, "remote_user", remoteUsers)
 
     normalizeNginwhoTable(db, logs)
+    saveLastRead(db, lastRead)
 
     db.exec(sql"COMMIT")
     return true

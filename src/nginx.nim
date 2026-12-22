@@ -151,15 +151,29 @@ proc parseLogEntry*(logLine: string, omit: string): Log =
   return log
 
 
-proc offsetAfterLastInserted*(file: File, lastLog: Log): int64 =
-  ## Returns the file offset right after the last line that matches `lastLog`,
-  ## the last log saved in the database. Returns 0 when no line matches
+type LastRead* = object
+  ## The last line that was read before saving, and the offset right after it
+  offset*: int64
+  line*: string
+
+
+proc offsetAfterLastInserted*(file: File, lastLog: Log, lastRead: LastRead): int64 =
+  ## Returns the file offset to go on from after a restart. That is `lastRead`, when the file
+  ## still has that line at that place. If not, the log was rotated or truncated, or the
+  ## database is from an older version. Then it is right after the last line that matches
+  ## `lastLog`, the last log saved in the database, or 0 when no line matches
+  var line: string
+  if lastRead.line != "":
+    file.setFilePos(lastRead.offset - lastRead.line.len - 1)
+    if file.readLine(line) and line == lastRead.line and
+        file.getFilePos() == lastRead.offset:
+      return lastRead.offset
+
   if lastLog.date == "":
     return 0
 
   file.setFilePos(0)
   let prefix = lastLog.remoteIP & " "
-  var line: string
   while file.readLine(line):
     # parsing every line is slow, most lines are from another IP
     if not line.startsWith(prefix):

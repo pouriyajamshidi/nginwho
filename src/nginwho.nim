@@ -11,12 +11,12 @@ from std/logging import addHandler, newConsoleLogger, info, error, warn,
     setLogFilter, lvlError
 
 from nginx import Log, isStaticAsset, readChunkBytes, ensureNginxExists,
-    ensureNginxLogExists, parseLogEntry, readNewLines, offsetAfterLastInserted
+    ensureNginxLogExists, parseLogEntry, readNewLines, LastRead, offsetAfterLastInserted
 from cdn import Cdn, fetchAndProcessIPCidrs, visitorIP, realIpHeaders, fromCdn,
     blockOthers
 from nftables import ensureNftExists, NftError, lockDown, findSshPorts
 from database import getDbConnection, closeDbConnection,
-    createTables, insertLogs, getLastRow
+    createTables, insertLogs, getLastRow, getLastRead
 from report import report
 from server import serve, RealIP, Request, header
 from trap import trap, trapHook
@@ -218,7 +218,7 @@ proc processAndRecordLogs(args: Args) {.async.} =
         file = open(args.logPath)
         # skip the lines saved before a restart. a new log has none of them,
         # so this starts from the beginning
-        offset = offsetAfterLastInserted(file, getLastRow(db))
+        offset = offsetAfterLastInserted(file, getLastRow(db), getLastRead(db))
 
       size = getFileInfo(file).size
       # truncated, or rotated and the old file is read to its end. start over with the file at the path
@@ -254,7 +254,7 @@ proc processAndRecordLogs(args: Args) {.async.} =
 
     if logs.len == 0:
       info("Database is up to date with the latest logs")
-    elif insertLogs(db, logs):
+    elif insertLogs(db, logs, LastRead(offset: offset, line: lines[^1])):
       failedInserts = 0
     else:
       failedInserts += 1
