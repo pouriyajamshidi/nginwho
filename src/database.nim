@@ -263,9 +263,6 @@ proc createTables*(db: DbConn) =
     db.exec(sql"ALTER TABLE nginwho_new RENAME TO nginwho")
 
   db.exec(sql(trapHitsTable))
-  # older versions did not save POST bodies
-  if db.getValue(sql"SELECT 1 FROM pragma_table_info('trap_hits') WHERE name = 'body'") != "1":
-    db.exec(sql"ALTER TABLE trap_hits ADD COLUMN body TEXT")
 
   # time window reports look up logs by date
   db.exec(sql"CREATE INDEX IF NOT EXISTS idx_nginwho_date ON nginwho(date)")
