@@ -44,8 +44,7 @@ const
     "referrer",
     "user_agent",
     "non_default",
-    "remote_user",
-    "authenticated_user"
+    "remote_user"
   ]
 
   nginwhoTable = """
@@ -60,7 +59,6 @@ const
       referrer_id INTEGER,
       user_agent_id INTEGER NOT NULL,
       remote_user_id INTEGER,
-      authenticated_user_id INTEGER,
       FOREIGN KEY (remote_ip_id) REFERENCES remote_ips(id),
       FOREIGN KEY (http_method_id) REFERENCES http_methods(id),
       FOREIGN KEY (request_uri_id) REFERENCES request_uris(id),
@@ -68,8 +66,7 @@ const
       FOREIGN KEY (response_size_id) REFERENCES response_sizes(id),
       FOREIGN KEY (referrer_id) REFERENCES referrers(id),
       FOREIGN KEY (user_agent_id) REFERENCES user_agents(id),
-      FOREIGN KEY (remote_user_id) REFERENCES remote_users(id),
-      FOREIGN KEY (authenticated_user_id) REFERENCES authenticated_users(id)
+      FOREIGN KEY (remote_user_id) REFERENCES remote_users(id)
     )"""
 
   # trap hits are rare next to normal logs, so their values are kept as they are
@@ -258,7 +255,7 @@ proc createTables*(db: DbConn) =
       INSERT INTO nginwho_new
       SELECT n.id, CAST(strftime('%s', d.date) AS INTEGER), n.remote_ip_id, n.http_method_id,
              n.request_uri_id, n.status_code_id, n.response_size_id, n.referrer_id,
-             n.user_agent_id, n.remote_user_id, n.authenticated_user_id
+             n.user_agent_id, n.remote_user_id
       FROM nginwho n
       JOIN dates d ON n.date_id = d.id""")
     db.exec(sql"DROP TABLE nginwho")
@@ -366,8 +363,7 @@ proc normalizeNginwhoTable(db: DbConn, logs: seq[Log]) =
       response_size_id,
       referrer_id,
       user_agent_id,
-      remote_user_id,
-      authenticated_user_id
+      remote_user_id
     )
     SELECT
       {toUnix},
@@ -378,8 +374,7 @@ proc normalizeNginwhoTable(db: DbConn, logs: seq[Log]) =
       (SELECT id FROM response_sizes WHERE response_size = ?),
       (SELECT id FROM referrers WHERE referrer = ?),
       (SELECT id FROM user_agents WHERE user_agent = ?),
-      (SELECT id FROM remote_users WHERE remote_user = ?),
-      (SELECT id FROM authenticated_users WHERE authenticated_user = ?)
+      (SELECT id FROM remote_users WHERE remote_user = ?)
   """)
   defer: discard finalize(PStmt(defaultQuery))
 
@@ -396,8 +391,7 @@ proc normalizeNginwhoTable(db: DbConn, logs: seq[Log]) =
       log.responseSize,
       log.referrer,
       log.userAgent,
-      log.remoteUser,
-      log.authenticatedUser
+      log.remoteUser
     )
 
 
@@ -420,7 +414,6 @@ proc insertLogs*(db: DbConn, logs: seq[Log]): bool =
     userAgents: seq[string]
     nonDefaults: seq[string]
     remoteUsers: seq[string]
-    authenticatedUsers: seq[string]
 
   for log in logs:
     if log.remoteIP.len > 0: remoteIPs.add(log.remoteIP)
@@ -432,8 +425,6 @@ proc insertLogs*(db: DbConn, logs: seq[Log]): bool =
     if log.userAgent.len > 0: userAgents.add(log.userAgent)
     if log.nonDefault.len > 0: nonDefaults.add(log.nonDefault)
     if log.remoteUser.len > 0: remoteUsers.add(log.remoteUser)
-    if log.authenticatedUser.len > 0: authenticatedUsers.add(
-        log.authenticatedUser)
 
   try:
     # IMMEDIATE takes the write lock up front, so busy_timeout applies to the whole insert
@@ -447,7 +438,6 @@ proc insertLogs*(db: DbConn, logs: seq[Log]): bool =
     upsert(db, "user_agent", userAgents)
     upsert(db, "non_default", nonDefaults)
     upsert(db, "remote_user", remoteUsers)
-    upsert(db, "authenticated_user", authenticatedUsers)
 
     normalizeNginwhoTable(db, logs)
 

@@ -19,7 +19,6 @@ type Log* = object
   userAgent*: string
   nonDefault*: string
   remoteUser*: string
-  authenticatedUser*: string
 
 
 const
