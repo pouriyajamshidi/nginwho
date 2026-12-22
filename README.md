@@ -311,14 +311,11 @@ After you change the config file, run `sudo systemctl restart nginwho`.
 ## The config file
 
 nginwho reads `/etc/nginwho/nginwho.conf` when it starts. Use `--config` to read another file.
-A missing file is fine: everything is off and the defaults below are used. A bad value, like
-`lockdown = ture`, or a key nginwho does not know, like `lockdwon = true`, stops nginwho with an
-error that names the key and its section, the same as a bad flag does. So does a setting without a
-value, like a `lockdown` with no `= true`, or `cert = ""`. Leave out a setting you don't want, or
-comment it out. Only the names in `[trap.agents]` can go without a value. A syntax error, like
-`[firewal` without its `]`, an empty `cert =`, or `https://a.com` without quotes, stops it too and
-names the line.
-`sudo systemctl status nginwho` shows it.
+No config file is fine too: the defaults below are used.
+
+A mistake in the file stops nginwho with an error that names the key or the line, so a typo like
+`lockdown = ture` can't leave the firewall off unnoticed. `sudo systemctl status nginwho` shows
+the error. To skip a setting, comment it out. Don't leave its value empty.
 
 Here is every setting with its default:
 
